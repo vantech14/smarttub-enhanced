@@ -11,6 +11,14 @@ The project started with a Jacuzzi J-375, where the available lighting effects, 
 > [!WARNING]
 > SmartTub Enhanced is unofficial software provided **AS IS**, without warranty. It controls physical spa equipment through a cloud API and must not be relied upon for safety-critical functions or as a substitute for the manufacturer's controls, protective devices or supervision. Users are responsible for ensuring the integration is suitable for their equipment, verifying its correct operation, and ensuring that all commands, automations and equipment are used safely and in accordance with the manufacturer's operating instructions. Read the [Apache License 2.0](LICENSE) and [installation instructions](docs/INSTALLATION.md) before installing or using the integration.
 
+<!-- ha-marketplace:exclude-start -->
+## Install SmartTub Enhanced
+
+[![Open in Home Assistant Marketplace](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=vantech14&repository=smarttub-enhanced&category=integration)
+
+Click the button to open SmartTub Enhanced in your own Home Assistant Marketplace and add it as a custom repository if prompted. Review the [installation and migration guide](docs/INSTALLATION.md), then select the published release to install.
+<!-- ha-marketplace:exclude-end -->
+
 ## Acknowledgements
 
 Special thanks to **[Matt Zimmerman (@mdz)](https://github.com/mdz)**, the original developer of [python-smarttub](https://github.com/mdz/python-smarttub) and the original codeowner of the [Home Assistant SmartTub integration](https://www.home-assistant.io/integrations/smarttub/). His work made this project possible.
