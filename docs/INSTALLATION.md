@@ -8,16 +8,15 @@ The declared minimum is Home Assistant Core 2026.12.0. SmartTub Enhanced require
 
 Create a complete Home Assistant backup and ensure independent configuration filesystem access. Record existing SmartTub entity IDs. Do not delete the existing SmartTub config entry: this custom integration uses the same domain (`smarttub`) and is intended to replace the built-in implementation, not coexist as a second entry.
 
-## HACS custom repository
+## Marketplace custom repository
 
-After a GitHub release is published:
+1. Create a full Home Assistant backup. If SmartTub is already set up, record its entity IDs and keep the existing entry under **Settings → Devices & services**.
+2. Open **Settings → Marketplace → Add from link** and paste `https://github.com/vantech14/smarttub-enhanced`.
+3. Connect GitHub if prompted and select **Integration** if asked for the repository type.
+4. Open SmartTub Enhanced, install a published release and accept the built-in integration replacement warning if shown. Restart Home Assistant after replacing the built-in integration.
+5. After restart, check that your existing SmartTub entry and entities are working. Only add SmartTub if you don't already have an entry.
 
-1. Open HACS and select Custom repositories from its menu.
-2. Add https://github.com/vantech14/smarttub-enhanced as category Integration.
-3. Download the desired release and restart Home Assistant.
-4. Keep any existing SmartTub entry. If no entry exists, add SmartTub Enhanced under Settings → Devices & services.
-
-HACS metadata is present, but end-to-end HACS installation still requires validation. The repository is not yet in the default catalogue.
+The repository includes the `hacs.json` metadata that Marketplace requires. Marketplace installation and migration have not yet been validated end to end for this release. See the [Home Assistant Marketplace guide](https://www.home-assistant.io/integrations/marketplace/#custom-repositories) for details.
 
 ## Manual installation
 
@@ -39,7 +38,10 @@ Verify pumps briefly and only with water at the proper level. Confirm light effe
 
 ## Rollback
 
-Remove the enhanced custom component (or restore the entire prior custom version), then restart HA. If HACS installed it, remove the custom integration files through HACS rather than deleting the configuration entry. Without a custom component, Home Assistant Core should resume loading the built-in SmartTub component. If entity registry or configuration migration causes problems, restore the pre-installation backup. Do not edit .storage by hand.
+- **Marketplace install:** Restore the full Home Assistant backup you made before installation. Do not use **Delete and uninstall** to switch back: Marketplace may require removing the integration setup, which can also remove its devices and entities. An in-place uninstall that preserves the setup has not been verified.
+- **Manual install:** Move the enhanced `custom_components/smarttub` directory outside `custom_components`, or restore the complete prior custom version, then restart Home Assistant. With no custom version installed, Core should load the built-in integration. If the setup or entity IDs don't recover, restore the pre-install backup.
+
+Do not edit `.storage` by hand.
 
 ## Development validation
 

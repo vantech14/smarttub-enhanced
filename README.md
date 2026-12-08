@@ -154,16 +154,16 @@ Downloadable diagnostics include account-session API statistics and per-spa comm
 
 SmartTub Enhanced uses the existing `smarttub` integration domain. It replaces the built-in component while installed and is not intended to run as a second integration beside it.
 
-### HACS custom repository
+### Marketplace custom repository
 
-1. Make a Home Assistant backup.
-2. Open HACS → menu → Custom repositories.
-3. Add `https://github.com/vantech14/smarttub-enhanced` as an Integration.
-4. Download SmartTub Enhanced and restart Home Assistant.
-5. Existing SmartTub users should keep their configuration entry; new users can add SmartTub Enhanced through Settings → Devices & services.
-6. Open Configure to commission lights, adjust command timing and enable optional monitoring.
+1. Create a full Home Assistant backup. If SmartTub is already set up, record its entity IDs and keep the existing entry under **Settings → Devices & services**.
+2. Open **Settings → Marketplace → Add from link** and paste `https://github.com/vantech14/smarttub-enhanced`.
+3. Connect GitHub if prompted and select **Integration** if asked for the repository type.
+4. Open SmartTub Enhanced, install a published release and accept the built-in integration replacement warning if shown. Restart Home Assistant after replacing the built-in integration.
+5. After restart, check that your existing SmartTub entry and entities are working. Only add SmartTub if you don't already have an entry.
+6. Open **Configure** to commission lights, adjust command timing and enable optional monitoring.
 
-HACS metadata is included. Custom-repository installation still requires end-to-end validation; the project is not yet listed in the default HACS catalogue. Install only from a published release.
+The repository includes the `hacs.json` metadata that Marketplace requires. Marketplace installation and migration have not yet been validated end to end for this release.
 
 ### Manual installation
 
