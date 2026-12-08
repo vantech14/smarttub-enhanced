@@ -50,7 +50,6 @@ def energy_periods(daily, monthly, today):
     month = today.strftime("%Y-%m")
     year_keys = [date(today.year, m, 1).strftime("%Y-%m") for m in range(1, today.month + 1)]
     return {
-        "energy_today": daily.get(today.isoformat()),
         "energy_yesterday": daily.get((today - DAY).isoformat()),
         "energy_last_7_days": complete_sum(daily, ((today - i * DAY).isoformat() for i in range(1, 8))),
         "energy_last_14_days": complete_sum(daily, ((today - i * DAY).isoformat() for i in range(1, 15))),

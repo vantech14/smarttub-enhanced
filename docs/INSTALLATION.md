@@ -33,7 +33,7 @@ Do not merge files from different releases.
 
 Open Configure to select Lighting commissioning, Command timing and confirmation, Advanced diagnostics, or Energy and temperature performance. See the corresponding guides in the README.
 
-Existing configuration and lighting unique IDs are preserved in the implementation. Circulation pumps become read-only binary sensors and reported two-speed pumps become select entities; their previous switch IDs may become unavailable. Some old unsupported diagnostics are removed. Review dashboards, automations and effect-name comparisons after migration.
+Existing configuration and lighting unique IDs are preserved in the implementation. Circulation pumps become read-only binary sensors and reported two-speed pumps become select entities; their previous switch IDs may become unavailable. Some old unsupported diagnostics are removed. From 1.0.1, the Estimated energy today sensor is also removed from the entity registry for this config entry; update any dashboard or automation that references it. Review dashboards, automations and effect-name comparisons after migration.
 
 Verify pumps briefly and only with water at the proper level. Confirm light effects and thermostat state via the official app/physical controls. Never run a pump dry or induce faults for testing. Test energy estimates against the app and allow sufficient time for thermal history.
 

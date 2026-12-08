@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.1 — Energy sensor cleanup
+
+- Remove the Estimated energy today sensor: the official app shows completed days on the development J-375 and current-day API records have not been verified. Clean up its obsolete entity registry entry only for the matching SmartTub config entry. Update any dashboards or automations that used it.
+- Retain existing daily/monthly query windows, fixed conversion factor 22, hourly daily polling, six-hour monthly polling and completed-day cumulative accounting. Update documentation and translations. All seven offline energy tests passed against the verified source and test Git blob hashes. Live migration testing pending.
+
 ## 1.0.0 — First public release
 
 First public-release version of SmartTub Enhanced, promoted from the maintainer-tested 0.8.3 build. No functional changes to equipment control, polling or learning algorithms in this promotion.

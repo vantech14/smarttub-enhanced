@@ -140,9 +140,6 @@
       "controller_uptime": {
         "name": "Tub controller uptime"
       },
-      "energy_today": {
-        "name": "Estimated energy today"
-      },
       "energy_yesterday": {
         "name": "Estimated energy yesterday"
       },

@@ -30,9 +30,15 @@ class EnergyTests(unittest.TestCase):
         self.assertAlmostEqual(values["energy_last_7_days"], 73.368)
         self.assertAlmostEqual(values["energy_this_month"], 73.368)
         self.assertAlmostEqual(values["energy_last_month"], 229.032)
-        self.assertIsNone(values["energy_today"])
+        self.assertNotIn("energy_today", values)
         self.assertIsNone(values["energy_last_14_days"])
         self.assertIsNone(values["energy_this_year"])
+
+    def test_current_day_is_not_exposed(self):
+        values = energy.energy_periods({"2026-12-07": 4.68, "2026-12-08": 9.0}, {}, self.today)
+        self.assertNotIn("energy_today", values)
+        self.assertEqual(values["energy_yesterday"], 4.68)
+        self.assertIsNone(values["energy_last_7_days"])
 
     def test_missing_is_not_zero(self):
         values = energy.energy_periods({"2026-12-07": 0.0}, {}, self.today)

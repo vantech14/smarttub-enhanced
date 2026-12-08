@@ -36,8 +36,8 @@ async def async_setup_entry(
     entities = []
     registry = er.async_get(hass)
     for spa in controller.spas:
-        # Remove only these two obsolete entries belonging to this config entry.
-        for key in ("network_connection_type", "network_technology"):
+        # Remove only obsolete entries belonging to this config entry.
+        for key in ("network_connection_type", "network_technology", "energy_today"):
             entity_id = registry.async_get_entity_id("sensor", DOMAIN, f"{spa.id}-{key}")
             if entity_id is not None:
                 old = registry.async_get(entity_id)
@@ -151,7 +151,7 @@ class SmartTubUptimeSensor(SmartTubEntity, SensorEntity):
 
 
 ENERGY_SENSORS = (
-    "energy_today", "energy_yesterday", "energy_last_7_days", "energy_last_14_days",
+    "energy_yesterday", "energy_last_7_days", "energy_last_14_days",
     "energy_this_month", "energy_last_month", "energy_this_year",
     "energy_cumulative", "energy_last_updated",
 )

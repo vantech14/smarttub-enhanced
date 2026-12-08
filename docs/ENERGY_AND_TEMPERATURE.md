@@ -8,7 +8,6 @@ Open **Settings → Devices & services → SmartTub Enhanced → Configure → E
 
 | Sensor | Reporting period |
 | --- | --- |
-| Estimated energy today | Only when the API supplies a current-day record |
 | Estimated energy yesterday | Previous UTC day |
 | Estimated energy last 7 days | Last seven completed UTC days |
 | Estimated energy last 14 days | Last fourteen completed UTC days |
@@ -17,6 +16,8 @@ Open **Settings → Devices & services → SmartTub Enhanced → Configure → E
 | Estimated energy this year | Current UTC calendar year |
 | Cumulative estimated energy | Completed monitored days since activation |
 | Energy last updated | Timestamp of last successful daily energy retrieval |
+
+Daily summaries cover completed UTC days only. The current-day sensor is removed because current-day reporting has not been verified; existing dashboards and automations referencing it must be updated.
 
 The energyUsage endpoint is separate from operational fullStatus. The daily query is scheduled hourly and monthly history approximately every six hours; startup, errors and gap recovery can produce additional requests. Energy requests reuse the authenticated session. No user-adjustable conversion factor or polling interval is offered.
 

@@ -130,11 +130,11 @@ The configured target is the same one shown by the climate entity. Lowering it t
 
 ### Understand energy use
 
-Enable energy monitoring to access estimated energy today (if reported), yesterday, the last seven and fourteen completed days, this month, last month and this year.
+Enable energy monitoring to access estimated energy yesterday, the last seven and fourteen completed days, this month, last month and this year.
 
 A separate **Cumulative estimated energy** sensor is designed for the Home Assistant Energy Dashboard. The persistent date-keyed ledger begins with the first full UTC day after monitoring is enabled, avoiding double-counting and allowing corrections to recent daily records.
 
-Energy estimates use a fixed conversion factor verified against the SmartTub app on the development J-375. They are based on 240 V and UTC reporting periods, not a revenue-grade electricity meter. Other spa models need validation. Missing records are not treated as zero; current-day usage may remain unknown. The cumulative sensor updates when completed-day data arrives, not in real time.
+Energy estimates use a fixed conversion factor verified against the SmartTub app on the development J-375. They are based on 240 V and UTC reporting periods, not a revenue-grade electricity meter. Other spa models need validation. Missing records are not treated as zero. A current-day energy sensor is not exposed because current-day reporting has not been verified. The cumulative sensor updates when completed-day data arrives, not in real time.
 
 [Energy and thermal monitoring guide](docs/ENERGY_AND_TEMPERATURE.md)
 
