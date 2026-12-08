@@ -1,0 +1,28 @@
+{
+  "categories": [
+    "water.pools_spas"
+  ],
+  "codeowners": [
+    "@vantech14"
+  ],
+  "config_flow": true,
+  "connectivity": [
+    "cloud"
+  ],
+  "documentation": "https://github.com/vantech14/smarttub-enhanced",
+  "domain": "smarttub",
+  "integration_type": "hub",
+  "iot_class": "cloud_polling",
+  "issue_tracker": "https://github.com/vantech14/smarttub-enhanced/issues",
+  "loggers": [
+    "custom_components.smarttub"
+  ],
+  "name": "SmartTub Enhanced",
+  "requirements": [
+    "aiohttp>=3.9.1",
+    "inflection~=0.5.1",
+    "PyJWT>=2.10.0",
+    "python-dateutil>=2.8.1"
+  ],
+  "version": "1.0.0"
+}

@@ -1,0 +1,367 @@
+{
+  "config": {
+    "abort": {
+      "already_configured": "Account is already configured"
+    },
+    "error": {
+      "invalid_auth": "Invalid authentication"
+    },
+    "step": {
+      "reauth_confirm": {
+        "data": {
+          "email": "Email",
+          "password": "Password"
+        },
+        "data_description": {
+          "email": "The email address associated with your SmartTub account",
+          "password": "The password for your SmartTub account"
+        },
+        "description": "The SmartTub integration needs to re-authenticate your account",
+        "title": "Authentication expired for {name}"
+      },
+      "user": {
+        "data": {
+          "email": "Email",
+          "password": "Password"
+        },
+        "data_description": {
+          "email": "The email address associated with your SmartTub account",
+          "password": "The password for your SmartTub account"
+        },
+        "description": "Enter your SmartTub email address and password to log in",
+        "title": "Login"
+      }
+    }
+  },
+  "entity": {
+    "binary_sensor": {
+      "cover_sensor": {
+        "name": "Cover sensor"
+      },
+      "error": {
+        "name": "Error"
+      },
+      "online": {
+        "name": "Online"
+      },
+      "reminder": {
+        "name": "{reminder_name} reminder"
+      },
+      "circulation_pump": {
+        "name": "Circulation pump"
+      },
+      "pump_running": {
+        "name": "Pump {pump_id} running"
+      },
+      "api_connected": {
+        "name": "API connectivity"
+      }
+    },
+    "climate": {
+      "thermostat": {
+        "name": "Thermostat"
+      }
+    },
+    "light": {
+      "light_zone": {
+        "name": "Light {zone}"
+      },
+      "interior_light_zone": {
+        "name": "Interior lights"
+      },
+      "exterior_light_zone": {
+        "name": "Exterior lights"
+      },
+      "interior_light_zone_numbered": {
+        "name": "Interior lights {zone}"
+      },
+      "exterior_light_zone_numbered": {
+        "name": "Exterior lights {zone}"
+      }
+    },
+    "sensor": {
+      "blowout_cycle": {
+        "name": "Blowout cycle"
+      },
+      "cleanup_cycle": {
+        "name": "Cleanup cycle"
+      },
+      "flow_switch": {
+        "name": "Flow switch"
+      },
+      "ozone": {
+        "name": "Ozone"
+      },
+      "primary_filtration_cycle": {
+        "name": "Primary filtration cycle"
+      },
+      "secondary_filtration_cycle": {
+        "name": "Secondary filtration cycle"
+      },
+      "state": {
+        "name": "State"
+      },
+      "uv": {
+        "name": "UV"
+      },
+      "last_communication": {
+        "name": "Last successful communication"
+      },
+      "api_latency": {
+        "name": "API response time"
+      },
+      "cellular_signal_strength": {
+        "name": "Cellular signal strength"
+      },
+      "cellular_signal_quality": {
+        "name": "Cellular signal quality"
+      },
+      "network_operator": {
+        "name": "Network operator"
+      },
+      "network_country": {
+        "name": "Network country"
+      },
+      "signal_last_updated": {
+        "name": "Signal last updated"
+      },
+      "wifi_network_name": {
+        "name": "Wi-Fi network name"
+      },
+      "wifi_signal_strength": {
+        "name": "Wi-Fi signal strength"
+      },
+      "module_uptime": {
+        "name": "SmartTub module uptime"
+      },
+      "network_uptime": {
+        "name": "Network uptime"
+      },
+      "controller_uptime": {
+        "name": "Tub controller uptime"
+      },
+      "energy_today": {
+        "name": "Estimated energy today"
+      },
+      "energy_yesterday": {
+        "name": "Estimated energy yesterday"
+      },
+      "energy_last_7_days": {
+        "name": "Estimated energy last 7 days"
+      },
+      "energy_last_14_days": {
+        "name": "Estimated energy last 14 days"
+      },
+      "energy_this_month": {
+        "name": "Estimated energy this month"
+      },
+      "energy_last_month": {
+        "name": "Estimated energy last month"
+      },
+      "energy_this_year": {
+        "name": "Estimated energy this year"
+      },
+      "energy_cumulative": {
+        "name": "Cumulative estimated energy"
+      },
+      "energy_last_updated": {
+        "name": "Energy last updated"
+      },
+      "water_temperature": {
+        "name": "Water temperature"
+      },
+      "water_setpoint": {
+        "name": "Water temperature setpoint"
+      },
+      "water_temperature_updated": {
+        "name": "Water temperature last updated"
+      },
+      "water_heating_rate": {
+        "name": "Water heating rate"
+      },
+      "water_cooling_rate": {
+        "name": "Water cooling rate"
+      },
+      "time_to_setpoint": {
+        "name": "Estimated time to setpoint"
+      },
+      "estimated_ready_time": {
+        "name": "Estimated ready time"
+      }
+    },
+    "switch": {
+      "circulation_pump": {
+        "name": "Circulation pump"
+      },
+      "jet": {
+        "name": "Jet {pump_id}"
+      },
+      "pump": {
+        "name": "Pump {pump_id}"
+      }
+    },
+    "select": {
+      "pump_speed": {
+        "name": "Pump {pump_id} speed"
+      }
+    },
+    "button": {
+      "refresh_advanced_diagnostics": {
+        "name": "Refresh advanced diagnostics"
+      }
+    }
+  },
+  "services": {
+    "reset_reminder": {
+      "description": "Resets the maintenance reminder on a hot tub.",
+      "fields": {
+        "days": {
+          "description": "The number of days when the next reminder should trigger.",
+          "name": "Days"
+        }
+      },
+      "name": "Reset a reminder"
+    },
+    "set_primary_filtration": {
+      "description": "Updates the primary filtration settings.",
+      "fields": {
+        "duration": {
+          "description": "The desired duration of the primary filtration cycle.",
+          "name": "Duration"
+        },
+        "start_hour": {
+          "description": "The hour of the day at which to begin the primary filtration cycle.",
+          "name": "Start hour"
+        }
+      },
+      "name": "Update primary filtration settings"
+    },
+    "set_secondary_filtration": {
+      "description": "Updates the secondary filtration settings.",
+      "fields": {
+        "mode": {
+          "description": "The secondary filtration mode.",
+          "name": "Mode"
+        }
+      },
+      "name": "Update secondary filtration settings"
+    },
+    "snooze_reminder": {
+      "description": "Temporarily suppresses the maintenance reminder on a hot tub.",
+      "fields": {
+        "days": {
+          "description": "The number of days to snooze the reminder.",
+          "name": "Days"
+        }
+      },
+      "name": "Snooze a reminder"
+    }
+  },
+  "options": {
+    "abort": {
+      "not_loaded": "The integration must be loaded before commissioning lights.",
+      "commands_pending": "Lighting commands or another commissioning session are active. Wait for them to finish, then reopen Configure.",
+      "no_light_zones": "No lighting zones were discovered.",
+      "cancelled": "Commissioning cancelled. No profiles were saved. Check that the lights are off.",
+      "cleanup_failed": "Commissioning cancelled; all-off cleanup could not be confirmed. Check the lights in the official app.",
+      "expired": "Commissioning timed out after inactivity. No profiles were saved. Check all lights in the official app.",
+      "command_settings_busy": "Commands, commissioning or unresolved writes are outstanding. Resolve them before changing settings."
+    },
+    "error": {
+      "lights_not_off": "The API has not confirmed all discovered zones are off. Turn every light off in the official app, wait for readback and try again."
+    },
+    "step": {
+      "select_zones": {
+        "title": "Lighting setup — select zones",
+        "description": "Choose all lighting zones on one spa or recommission a single zone. White-only lights skip colour and dynamic discovery. At the end of each zone, one automated process assesses a static reference and every verified dynamic effect.\n\nDisable lighting automations before starting. Linked zones may change automatically.",
+        "data": {
+          "selection": "Zones to commission"
+        }
+      },
+      "start": {
+        "title": "Lighting setup — initial all-off check",
+        "description": "**Turn every light on the selected spa OFF using the official SmartTub app.**\n\nVerify all zones physically, even when commissioning one zone. Normal HA lighting commands are temporarily blocked.\n\nTesting starts only after the API confirms all lights are off. The wizard expires after three minutes of inactivity.",
+        "data": {
+          "answer": "Starting condition"
+        }
+      },
+      "mode": {
+        "title": "Stage {stage}/4 — {stage_name} ({test}/{tests})",
+        "description": "Zone {zone} — {zone_type} ({index}/{total})\n\nTest {test}/{tests} · {mode}\n\nObserve only this zone and wait for the light to settle."
+      },
+      "boundary": {
+        "title": "Stage 4/4 — review and all-off",
+        "description": "**Zone:** {zone} — {zone_type} ({index}/{total})\n\n**Verified modes:** {modes}\n\n**Static reference:** {brightness_mode}\n\n**Dimming:** {dimming}\n\n**Static brightness steps:** {levels}\n\nAll zones have been requested OFF. Check physically and confirm to continue or save.",
+        "data": {
+          "answer": "All-off confirmation"
+        }
+      },
+      "dynamic_intro": {
+        "title": "Stage 2 of 4 — dynamic effects",
+        "description": "**Zone:** {zone} — {zone_type} ({index}/{total})\n\n**Static colours / ON:** {verified} of {tested} verified.\n\nNext: six dynamic effect tests.",
+        "data": {
+          "answer": "Continue"
+        }
+      },
+      "dimming_prepare": {
+        "title": "Stage 3/4 — automated dimming assessment",
+        "description": "Zone {zone} — {zone_type} ({index}/{total})\n\n**Modes to assess:** {available}\n\nOne automated scan starts at 100%, 66%, 33%, 1% and 50%. Where brightness responds, it checks more levels and recalls them. Mode-only control is recommended only when repeated accepted brightness writes produce clean, unchanged readback. Do not operate the app or HA controls during the scan.\n\n**PLEASE BE PATIENT** — the automated assessment may take several minutes. Leave the wizard open until the results are displayed.",
+        "data": {
+          "answer": "Dimming assessment"
+        }
+      },
+      "mode_error": {
+        "title": "Stage {stage}/4 — {stage_name} ({test}/{tests})",
+        "description": "Zone {zone} — {zone_type} ({index}/{total})\n\nAPI response: {api_result}.\n\nNo output or no change can be expected if a mode is unsupported. Select No if observed, Repeat to try again, or Unsure if you cannot assess. An API error alone does not establish support."
+      },
+      "dimming_review": {
+        "title": "Stage 3/4 — recommended lighting profiles",
+        "description": "**Zone:** {zone} — {zone_type} ({index}/{total})\n\n**Recommended capabilities:** {dimming}\n\nModes: {mode}. {status}.\n\nMode only means effect selection and on/off with monitored brightness; direct brightness control did not respond in testing. Unverified means the evidence is incomplete. Neither proves the physical panel cannot dim. Accept the recommendations, repeat the scan, or explicitly override a mode-only recommendation to attempt unverified brightness. API evidence is not physical confirmation.",
+        "data": {
+          "answer": "Dimming result"
+        }
+      },
+      "colour_capability": {
+        "title": "Zone {index}/{total} — lighting type",
+        "description": "Zone {zone} — {zone_type}.\n\nChoose No for a fixed white light. Choose Yes for lights that change colour, or Not sure to test all modes."
+      },
+      "init": {
+        "title": "SmartTub Enhanced configuration",
+        "description": "Choose lighting commissioning, command timing, advanced diagnostics or energy and temperature monitoring.",
+        "menu_options": {
+          "lighting": "Lighting commissioning",
+          "command_settings": "Command timing and confirmation",
+          "advanced_diagnostics": "Advanced diagnostics",
+          "energy_thermal": "Energy and temperature performance"
+        }
+      },
+      "command_settings": {
+        "title": "Command timing",
+        "description": "Commands are debounced individually, then executed sequentially in the pump or lighting queue. Changes reload the integration. Confirmation requires two matching API readings.",
+        "data": {
+          "command_debounce_seconds": "Command debounce",
+          "command_confirmation_seconds": "Confirmation timeout"
+        }
+      },
+      "advanced_diagnostics": {
+        "title": "Advanced diagnostics",
+        "description": "Hardware uptime polling is optional and independent of normal status polling. Enable the desired diagnostic entities on the device page. Cellular readings use existing status data. Wi-Fi entities remain unknown until supported API fields are validated. Changes reload the integration.",
+        "data": {
+          "advanced_hardware_enabled": "Automatic hardware diagnostics",
+          "advanced_hardware_interval_minutes": "Hardware polling interval"
+        }
+      },
+      "energy_thermal": {
+        "title": "Energy and temperature performance",
+        "description": "Energy monitoring uses a fixed conversion factor of 22 (verified on J-375), 240 V and UTC reporting. Daily energy history refreshes every 60 minutes and monthly history every six hours using separate energy API requests. Cumulative monitoring starts from the first full UTC day after activation; historical period summaries are read-only. Thermal monitoring learns from distinct water-temperature readings and observed heater activity, not existing HA history. Changes reload the integration.",
+        "data": {
+          "energy_enabled": "Energy monitoring",
+          "thermal_monitoring_enabled": "Learn heating and cooling performance"
+        }
+      }
+    },
+    "progress": {
+      "auto_dimming": "**Stage 3/4 — automated dimming assessment**\n\n**Zone:** {zone} — {zone_type} ({index}/{total})\n\n**Modes:** {mode}\n\n**PLEASE BE PATIENT** — the automated dimming assessment may take several minutes. Leave this wizard open.\n\nChecking exact steps first, then intermediate levels and repeatability. Unchanged commands are observed for up to 20 seconds and compared with both API endpoints. No user responses are required until review. Do not operate the lights."
+    }
+  }
+}

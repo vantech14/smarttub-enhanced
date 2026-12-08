@@ -1,0 +1,492 @@
+"""Optimistic command queue and independent targeted confirmation cache."""
+
+import asyncio
+from collections import deque
+from copy import deepcopy
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+import logging
+from time import monotonic
+from typing import Any
+
+from .pump_model import next_speed, pump_kind
+
+_LOGGER = logging.getLogger(__name__)
+POLL_SECONDS = 1.0
+CONFIRM_SECONDS = 30.0
+WRITE_SECONDS = 15.0
+READ_SECONDS = 5.0
+DEBOUNCE_SECONDS = 3.0
+OPTION_DEBOUNCE = "command_debounce_seconds"
+OPTION_CONFIRM = "command_confirmation_seconds"
+FAILURES = ("preflight_failed", "write_unconfirmed", "confirmation_timeout", "previous_unconfirmed")
+FULL_GUARD_SECONDS = 5.0
+KINDS = ("pumps", "lights")
+
+
+@dataclass
+class Request:
+    key: Any
+    target: Any
+    ready: float
+    submitted: float = field(default_factory=monotonic)
+    light_method: str = "combined"
+
+
+class CommandManager:
+    """One queue per spa/endpoint; serialize writes and share endpoint readbacks."""
+
+    def __init__(self, spa, notify, spawn, *, debounce=None, confirmation=None):
+        self.spa = spa
+        self._notify = notify
+        self._spawn = spawn
+        self.confirmed = {kind: {} for kind in KINDS}
+        self._revision = {kind: 0 for kind in KINDS}
+        self._guard_until = {kind: 0.0 for kind in KINDS}
+        self._queue = {kind: {} for kind in KINDS}
+        self._pending = {kind: {} for kind in KINDS}
+        self._tasks = {}
+        self._active = {kind: {} for kind in KINDS}
+        self._uncertain = {kind: {} for kind in KINDS}
+        self._wake = {kind: asyncio.Event() for kind in KINDS}
+        self.debounce = debounce
+        self.confirmation = confirmation
+        self.results = {}
+        self.details = {}
+        self.history = deque(maxlen=100)
+        self.commissioning = None
+
+    def snapshot(self):
+        """Capture revisions before the fullStatus HTTP request."""
+        return self._revision.copy()
+
+    def observe_full(self, kind, values, revision):
+        """Reject fullStatus responses racing targeted reads or pending writes."""
+        if (not (kind == "lights" and self.commissioning is not None)
+                and self._revision[kind] == revision[kind]
+                and not self._pending[kind]
+                and monotonic() >= self._guard_until[kind]):
+            self.confirmed[kind].update(values)
+        return dict(self.confirmed[kind])
+
+    def actual(self, kind, key):
+        return self.confirmed[kind][key]
+
+    @staticmethod
+    def _state(kind, item):
+        if kind == "pumps":
+            if pump_kind(item) == "select":
+                return item.state.name
+            return item.state.name != "OFF"
+        return (item.mode, item.intensity)
+
+    def displayed(self, kind, key):
+        request = self._pending[kind].get(key)
+        if request is not None:
+            return request.target
+        return self._state(kind, self.actual(kind, key))
+
+    @staticmethod
+    def _serializable(kind, target):
+        if target is None:
+            return None
+        if kind == "lights":
+            return {"mode": target[0].name, "brightness_pct": target[1]}
+        return target
+
+    def status(self, kind, key):
+        pending = self._pending[kind].get(key)
+        active = self._active[kind].get(key)
+        if pending is not None:
+            if active is not None:
+                return "queued" if active is not pending else "awaiting_confirmation"
+            return "debouncing" if pending.ready > monotonic() else "queued"
+        outcome = self.results.get(f"{kind}:{key}", "idle")
+        if outcome in FAILURES or outcome == "cancelled":
+            return "failed"
+        return "confirmed" if outcome in ("confirmed", "already_confirmed", "confirmed_after_write_error", "confirmed_mode_only") else "idle"
+
+    def entity_attributes(self, kind, key):
+        status = self.status(kind, key)
+        pending = self._pending[kind].get(key)
+        active = self._active[kind].get(key)
+        details = self.details.get(f"{kind}:{key}", {})
+        confirmed = self.confirmed[kind].get(key)
+        return {
+            "command_pending": pending is not None,
+            "command_status": status,
+            "requested_state": self._serializable(kind, pending.target) if pending else details.get("requested"),
+            "in_flight_state": self._serializable(kind, active.target) if active else None,
+            "confirmed_state": self._serializable(kind, self._state(kind, confirmed)) if confirmed is not None else None,
+            "last_command_result": self.results.get(f"{kind}:{key}", "idle"),
+            "last_write_seconds": details.get("write_seconds"),
+            "last_confirmation_seconds": details.get("confirmation_seconds"),
+            "last_readback_error": details.get("readback_error"),
+            "lighting_command_stage": details.get("stage"),
+            "lighting_mode_only_fallback": details.get("mode_only_fallback", False),
+            "lighting_command_stages": details.get("stages"),
+            "full_status_readback": details.get("full_status_actual"),
+            "discarded_target": details.get("discarded_target"),
+            "previous_write_unresolved": key in self._uncertain[kind],
+        }
+
+    def icon(self, kind, key, normal):
+        return {"debouncing": "mdi:timer-sand", "queued": "mdi:tray-full",
+                "awaiting_confirmation": "mdi:sync", "failed": "mdi:alert-circle-outline"}.get(
+                    self.status(kind, key), normal)
+
+    @property
+    def pending_count(self):
+        return sum(len(items) for items in self._pending.values())
+
+    def submit(self, kind, key, target, *, light_method="combined"):
+        """Publish requested state before starting any network operation."""
+        if kind == "lights" and self.commissioning is not None:
+            raise ValueError("Lighting commissioning is active")
+        current = self._pending[kind].get(key)
+        if current is not None and current.target == target and current.light_method == light_method:
+            return
+        if kind == "pumps":
+            pump = self.actual(kind, key)
+            category = pump_kind(pump)
+            if category == "switch" and type(target) is not bool:
+                raise ValueError("Single-speed pump requires a boolean target")
+            if category == "select" and target not in ("OFF", "LOW", "HIGH"):
+                raise ValueError("Two-speed pump requires OFF, LOW or HIGH")
+            if category not in ("switch", "select"):
+                raise ValueError("Pump is read-only")
+        ready = monotonic() + (DEBOUNCE_SECONDS if self.debounce is None else self.debounce)
+        request = Request(key, target, ready, light_method=light_method)
+        self._revision[kind] += 1
+        self._queue[kind][key] = request
+        self._pending[kind][key] = request
+        self.results[f"{kind}:{key}"] = "pending"
+        self._wake[kind].set()
+        self._notify()
+        task = self._tasks.get(kind)
+        if task is None or task.done():
+            self._tasks[kind] = self._spawn(self._run(kind), f"smarttub_{kind}_commands")
+
+    async def _read(self, kind):
+        """Get all objects for the endpoint; keep confirmed and desired separate."""
+        async with asyncio.timeout(READ_SECONDS):
+            values = await (self.spa.get_pumps() if kind == "pumps" else self.spa.get_lights())
+        key_name = "id" if kind == "pumps" else "zone"
+        fresh = {getattr(item, key_name): item for item in values}
+        self.confirmed[kind].update(fresh)
+        self._revision[kind] += 1
+        self._guard_until[kind] = monotonic() + FULL_GUARD_SECONDS
+        self._notify()
+        return fresh
+
+    def _matches(self, kind, request):
+        item = self.confirmed[kind].get(request.key)
+        if item is None:
+            return False
+        if kind == "lights" and request.target[1] == 0:
+            return item.intensity == 0
+        if kind == "lights" and request.light_method in ("mode_only", "combined_mode"):
+            return item.mode == request.target[0] and item.intensity > 0
+        return self._state(kind, item) == request.target
+
+    @staticmethod
+    def _error_label(err):
+        """Return exception type and HTTP status only; never URLs or bodies."""
+        candidates = (err, err.__cause__, err.__context__, *err.args)
+        for candidate in candidates:
+            status = getattr(candidate, "status", None)
+            if type(status) is int and 100 <= status <= 599:
+                return f"{type(err).__name__} HTTP {status}"
+        return type(err).__name__
+
+    async def _confirm(self, kind, request, *, stable_actual=False, mode_only=False):
+        """Bounded read-only reconciliation; require two consecutive fresh matches."""
+        began = monotonic()
+        detail = self.details[f"{kind}:{request.key}"]
+        count = 0
+        previous = None
+        try:
+            async with asyncio.timeout(CONFIRM_SECONDS if self.confirmation is None else self.confirmation):
+                while True:
+                    try:
+                        fresh = await self._read(kind)
+                    except Exception as err:
+                        detail["readback_error"] = self._error_label(err)
+                        count = 0
+                    else:
+                        item = fresh.get(request.key)
+                        detail["actual"] = self._serializable(kind, self._state(kind, item)) if item is not None else None
+                        actual = self._state(kind, item) if item is not None else None
+                        if stable_actual:
+                            count = (count + 1 if actual == previous else 1) if item is not None else 0
+                            previous = actual
+                        elif mode_only:
+                            matches = item is not None and item.mode == request.target[0] and item.intensity > 0
+                            count = (count + 1 if actual == previous else 1) if matches else 0
+                            previous = actual
+                        elif item is not None and self._matches(kind, request):
+                            count += 1
+                        else:
+                            count = 0
+                        if count >= 2:
+                            return True
+                    await asyncio.sleep(POLL_SECONDS)
+        except TimeoutError:
+            return False
+        finally:
+            detail["confirmation_seconds"] = round(monotonic() - began, 3)
+
+    async def _execute(self, kind, request):
+        # A fresh pump read is mandatory: toggle is not an absolute set command.
+        # A light read also establishes a baseline and safely avoids duplicates.
+        try:
+            fresh = await self._read(kind)
+            if request.key not in fresh:
+                return "preflight_failed", "missing device"
+        except Exception as err:
+            return "preflight_failed", self._error_label(err)
+        unresolved = self._uncertain[kind].get(request.key)
+        if unresolved is not None:
+            # A new explicit request is not permission to blindly repeat an
+            # ambiguous earlier write. Establish its expected state first.
+            # Light writes are absolute, so an explicit new request may recover
+            # after a stable actual readback; toggles must match the old target.
+            if not await self._confirm(kind, unresolved, stable_actual=kind == "lights"):
+                return "previous_unconfirmed", "previous write remains unresolved"
+            self._uncertain[kind].pop(request.key, None)
+            fresh = self.confirmed[kind]
+        self.details[f"{kind}:{request.key}"]["actual"] = self._serializable(kind, self._state(kind, fresh[request.key]))
+        if kind == "pumps":
+            category = pump_kind(fresh[request.key])
+            expected_category = "select" if isinstance(request.target, str) else "switch"
+            if category != expected_category:
+                return "preflight_failed", "pump type changed"
+        if self._matches(kind, request):
+            return "already_confirmed", None
+
+        # If a newer same-device request arrived during the preflight, do not
+        # send a stale command. The worker will process the latest queued target.
+        if self._pending[kind].get(request.key) is not request:
+            return "superseded", None
+
+        if kind == "lights":
+            return await self._execute_light(request)
+        if isinstance(request.target, str):
+            return await self._execute_speed(request)
+
+        write_error = None
+        began = monotonic()
+        try:
+            async with asyncio.timeout(WRITE_SECONDS):
+                await self.spa.request("POST", f"pumps/{request.key}/toggle")
+        except Exception as err:
+            # Even a transport error can mean the physical command arrived.
+            # Never repeat a toggle automatically; reconcile via reads only.
+            write_error = self._error_label(err)
+
+        self.details[f"{kind}:{request.key}"]["write_seconds"] = round(monotonic() - began, 3)
+        if await self._confirm(kind, request):
+            return ("confirmed_after_write_error" if write_error else "confirmed"), write_error
+        self._uncertain[kind][request.key] = request
+        return ("write_unconfirmed" if write_error else "confirmation_timeout"), write_error
+
+    async def _compare_full_status(self, key, detail):
+        """Diagnostic comparison only; do not merge a conflicting snapshot."""
+        try:
+            async with asyncio.timeout(READ_SECONDS):
+                state = await self.spa.get_status_full()
+                item = next((light for light in state.lights if light.zone == key), None)
+            actual = self._state("lights", item) if item is not None else None
+            detail["full_status_actual"] = self._serializable("lights", actual)
+            return actual
+        except Exception as err:
+            detail["full_status_error"] = self._error_label(err)
+            return None
+
+    async def _light_step(self, parent, target, stage, *, mode_only=False, omit_intensity=False):
+        """One absolute write followed by two matching readings, never a toggle."""
+        kind = "lights"
+        detail = self.details[f"{kind}:{parent.key}"]
+        step = Request(parent.key, target, parent.ready)
+        mode, intensity = target
+        body = {"mode": mode.name} if omit_intensity else {"mode": mode.name, "intensity": intensity}
+        detail["stage"] = stage
+        self._notify()
+        write_error = None
+        began = monotonic()
+        try:
+            async with asyncio.timeout(WRITE_SECONDS):
+                await self.spa.request("PATCH", f"lights/{parent.key}", body)
+        except Exception as err:
+            write_error = self._error_label(err)
+        elapsed = round(monotonic() - began, 3)
+        detail["write_seconds"] = round((detail.get("write_seconds") or 0) + elapsed, 3)
+        ok = await self._confirm(kind, step, mode_only=mode_only)
+        detail.setdefault("stages", []).append({
+            "stage": stage, "payload": body,
+            "actual": detail.get("actual"), "write_error": write_error,
+            "write_seconds": elapsed, "confirmation_seconds": detail.get("confirmation_seconds"),
+            "confirmed": ok,
+        })
+        if not ok:
+            await self._compare_full_status(parent.key, detail)
+        return ok, write_error, step
+
+    async def _execute_light(self, request):
+        """No forced OFF; use only commissioned payload and confirmation semantics."""
+        kind = "lights"
+        key = request.key
+        mode, level = request.target
+        current = self._state(kind, self.actual(kind, key))
+        method = request.light_method
+        if level > 0 and method == "staged" and (current[0] != mode or current[1] == 0):
+            ok, error, step = await self._light_step(request, request.target, "activate_effect",
+                                                     mode_only=True, omit_intensity=True)
+            if not ok:
+                self._uncertain[kind][key] = step
+                return ("write_unconfirmed" if error else "confirmation_timeout"), error
+            if self._pending[kind].get(key) is not request:
+                return "superseded", None
+            if self._matches(kind, request):
+                return ("confirmed_after_write_error" if error else "confirmed"), error
+        if self._pending[kind].get(key) is not request:
+            return "superseded", None
+        mode_confirmation = level > 0 and method in ("mode_only", "combined_mode")
+        ok, error, step = await self._light_step(
+            request, request.target, "activate_effect" if mode_confirmation else "direct",
+            mode_only=mode_confirmation, omit_intensity=level > 0 and method == "mode_only",
+        )
+        if ok:
+            return ("confirmed_after_write_error" if error else "confirmed"), error
+        if (method == "legacy_fallback" and level > 0 and (current[0] != mode or current[1] == 0)
+                and not error and self._pending[kind].get(key) is request):
+            detail = self.details[f"{kind}:{key}"]
+            actual = self._state(kind, self.actual(kind, key))
+            if (not detail.get("readback_error") and actual[0] == mode and actual[1] > 0
+                    and detail.get("full_status_actual") == self._serializable(kind, actual)
+                    and await self._confirm(kind, step, mode_only=True)):
+                observed = self._state(kind, self.actual(kind, key))
+                if (not detail.get("readback_error")
+                        and await self._compare_full_status(key, detail) == observed):
+                    detail["mode_only_fallback"] = True
+                    detail["brightness_not_confirmed"] = observed != request.target
+                    return ("confirmed" if observed == request.target else "confirmed_mode_only"), None
+        self._uncertain[kind][key] = step
+        return ("write_unconfirmed" if error else "confirmation_timeout"), error
+
+    async def _execute_speed(self, request):
+        """Reach a requested speed with at most two individually verified toggles.
+
+        The OFF -> LOW -> HIGH -> OFF sequence is provisional. Never continue
+        if the observed intermediate state does not match the expected step.
+        """
+        kind = "pumps"
+        for _ in range(2):
+            if self._pending[kind].get(request.key) is not request:
+                return "superseded", None
+            pump = self.confirmed[kind].get(request.key)
+            if pump is None or pump_kind(pump) != "select":
+                return "preflight_failed", "pump type changed"
+            if pump.state.name == request.target:
+                return "confirmed", None
+            expected = next_speed(pump.state.name)
+            write_error = None
+            began = monotonic()
+            try:
+                async with asyncio.timeout(WRITE_SECONDS):
+                    await self.spa.request("POST", f"pumps/{request.key}/toggle")
+            except Exception as err:
+                write_error = self._error_label(err)
+
+            self.details[f"{kind}:{request.key}"]["write_seconds"] = round(monotonic() - began, 3)
+            step = Request(request.key, expected, request.ready)
+            if not await self._confirm(kind, step):
+                self._uncertain[kind][request.key] = step
+                return ("write_unconfirmed" if write_error else "confirmation_timeout"), write_error
+
+            if expected == request.target:
+                return ("confirmed_after_write_error" if write_error else "confirmed"), write_error
+            if write_error:
+                # Intermediate step reached but write result was ambiguous:
+                # do not start another toggle automatically.
+                return "write_unconfirmed", write_error
+        return "confirmation_timeout", "speed cycle did not reach target"
+
+    def _record_execution(self, kind, request, began, outcome, error):
+        detail = deepcopy(self.details.get(f"{kind}:{request.key}", {}))
+        self.history.append({
+            "completed_at": datetime.now(timezone.utc).isoformat(),
+            "kind": kind, "device": str(request.key), "result": outcome,
+            "error": error, "queue_seconds": round(began - request.submitted, 3),
+            "execution_seconds": round(monotonic() - began, 3),
+            **detail,
+        })
+
+    async def _run(self, kind):
+        try:
+            while self._queue[kind]:
+                request = min(self._queue[kind].values(), key=lambda item: item.ready)
+                delay = request.ready - monotonic()
+                if delay > 0:
+                    self._wake[kind].clear()
+                    try:
+                        await asyncio.wait_for(self._wake[kind].wait(), timeout=delay)
+                    except TimeoutError:
+                        pass
+                    continue
+                self._queue[kind].pop(request.key)
+                self._active[kind][request.key] = request
+                began = monotonic()
+                previous = self.confirmed[kind].get(request.key)
+                self.details[f"{kind}:{request.key}"] = {
+                    "requested": self._serializable(kind, request.target),
+                    "light_method": request.light_method if kind == "lights" else None,
+                    "previous_cached_state": self._serializable(kind, self._state(kind, previous)) if previous is not None else None,
+                    "actual": None, "write_seconds": None, "confirmation_seconds": None,
+                    "readback_error": None,
+                }
+                self._notify()
+                try:
+                    outcome, error = await self._execute(kind, request)
+                except asyncio.CancelledError:
+                    self._record_execution(kind, request, began, "cancelled", None)
+                    raise
+                self._active[kind].pop(request.key, None)
+                if outcome in FAILURES:
+                    # Discard queued follow-ups for unresolved devices except an
+                    # explicit absolute lighting OFF; it still reconciles first.
+                    queued = self._queue[kind].get(request.key)
+                    preserve_off = kind == "lights" and queued is not None and queued.target[1] == 0
+                    discarded = None if preserve_off else self._queue[kind].pop(request.key, None)
+                    if not preserve_off:
+                        self._pending[kind].pop(request.key, None)
+                    detail = self.details[f"{kind}:{request.key}"]
+                    detail["discarded_target"] = self._serializable(kind, discarded.target) if discarded else None
+                    _LOGGER.warning(
+                        "SmartTub %s command not confirmed: %s (%s); device=%s "
+                        "target=%s actual=%s write_seconds=%s confirmation_seconds=%s "
+                        "readback_error=%s discarded_target=%s stages=%s full_status=%s full_status_error=%s",
+                        kind, outcome, error or "no matching readback", request.key,
+                        detail["requested"], detail["actual"], detail["write_seconds"],
+                        detail["confirmation_seconds"], detail["readback_error"], detail["discarded_target"],
+                        detail.get("stages"), detail.get("full_status_actual"), detail.get("full_status_error"),
+                    )
+                self._record_execution(kind, request, began, outcome, error)
+                if error:
+                    _LOGGER.debug("SmartTub %s command result: %s (%s), device=%s",
+                                  kind, outcome, error, request.key)
+                if self._pending[kind].get(request.key) is request:
+                    self._pending[kind].pop(request.key)
+                if request.key not in self._pending[kind]:
+                    self.results[f"{kind}:{request.key}"] = outcome
+                self._revision[kind] += 1
+                self._notify()
+        finally:
+            # Config-entry background tasks are cancelled on unload.
+            self._queue[kind].clear()
+            self._active[kind].clear()
+            for key in self._pending[kind]:
+                self.results[f"{kind}:{key}"] = "cancelled"
+            self._pending[kind].clear()
+            self._revision[kind] += 1
+            self._notify()
