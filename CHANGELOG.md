@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.1.1 — Marketplace validation compatibility
+
+- Order manifest keys to comply with Hassfest requirements.
+- Remove explicit aiohttp and PyJWT requirements from the manifest because Home Assistant supplies these dependencies. Imports and runtime behaviour are unchanged.
+- Add HACS and Hassfest validation workflows for Marketplace catalogue submission. The integration retains its independent `smarttub_enhanced` domain. Validation and release pending.
+
 ## 1.1.0 — Independent integration
 
 - Move the installable component to `custom_components/smarttub_enhanced` and register its own domain, device identifiers, custom actions and storage namespace. The display name remains SmartTub Enhanced. The separate domain avoids overriding the built-in integration and is intended to simplify Marketplace installation and future catalogue submission; acceptance is not guaranteed.
