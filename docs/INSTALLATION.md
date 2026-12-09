@@ -1,48 +1,41 @@
-# Installation, upgrade and rollback
+# Installation, migration and rollback — V1.1.0
 
 [Back to README](../README.md)
 
-The declared minimum is Home Assistant Core 2026.12.0. SmartTub Enhanced requires working SmartTub cloud credentials and a compatible spa. Additional model and future HA version compatibility must be tested.
+Requires Home Assistant Core 2026.12.0 or later and a compatible SmartTub account. The independent integration lives at `custom_components/smarttub_enhanced` and has domain `smarttub_enhanced`. V1.0.x uses `smarttub`; do not treat this domain change as an ordinary in-place update.
 
-## Before installing
+## Before migrating an existing installation
 
-Create a complete Home Assistant backup and ensure independent configuration filesystem access. Record existing SmartTub entity IDs. Do not delete the existing SmartTub config entry: this custom integration uses the same domain (`smarttub`) and is intended to replace the built-in implementation, not coexist as a second entry.
+1. Make a complete Home Assistant backup. Record the existing entity IDs, device and area assignments, dashboards, automations, energy dashboard sources and relevant configuration.
+2. Disable the existing SmartTub entry for the same account under Settings → Devices & services. **Do not delete it**: the migration flow can read its settings and history. Disable automations that could operate the spa during migration.
+3. If using the old custom override, keep a copy of its directory outside custom_components for rollback. A separate domain does not remove that old directory automatically.
 
-## Marketplace custom repository
+## Install V1.1.0
 
-1. Create a full Home Assistant backup. If SmartTub is already set up, record its entity IDs and keep the existing entry under **Settings → Devices & services**.
-2. Open **Settings → Marketplace → Add from link** and paste `https://github.com/vantech14/smarttub-enhanced`.
-3. Connect GitHub if prompted and select **Integration** if asked for the repository type.
-4. Open SmartTub Enhanced, install a published release and accept the built-in integration replacement warning if shown. Restart Home Assistant after replacing the built-in integration.
-5. After restart, check that your existing SmartTub entry and entities are working. Only add SmartTub if you don't already have an entry.
+New users can add the repository through Home Assistant Marketplace as a custom integration, or install manually. The independent domain avoids overriding the built-in SmartTub integration and is intended to simplify future Marketplace catalogue submission. Default catalogue acceptance is not guaranteed.
 
-The repository includes the `hacs.json` metadata that Marketplace requires. Marketplace installation and migration have not yet been validated end to end for this release. See the [Home Assistant Marketplace guide](https://www.home-assistant.io/integrations/marketplace/#custom-repositories) for details.
+For existing V1.0.x users, manual migration is the verified installation approach on the maintainer's J-375. Marketplace upgrades across the domain change have not been validated end to end. Do not delete the legacy config entry before importing.
 
-## Manual installation
+### Manual installation
 
-1. Download and extract the chosen GitHub release or pinned development archive.
-2. Move any existing /config/custom_components/smarttub directory outside custom_components and retain it for rollback.
-3. Copy the complete new custom_components/smarttub directory, including its api and translations subdirectories, into /config/custom_components.
-4. Restart Home Assistant fully and check logs for custom_components.smarttub errors.
-5. Verify discovery and existing entity IDs before enabling unattended automation.
+1. Download the V1.1.0 release archive from [GitHub Releases](https://github.com/vantech14/smarttub-enhanced/releases).
+2. Copy the complete `custom_components/smarttub_enhanced` directory, including the API and translations, into `/config/custom_components`.
+3. Restart HA. Under Settings → Devices & services, add **SmartTub Enhanced** and enter the same SmartTub account credentials.
+4. If one matching disabled legacy entry is found, choose whether to copy its settings and history. The default is No; select Yes to import. The source is left untouched. The new entry copies the legacy options and imports available energy/thermal stores into its own namespace, without overwriting an existing destination store.
+5. Check that the integration loads, the correct spa is discovered, and imported profiles, energy totals and thermal rates are as expected. If import fails, keep the previous entry and inspect the logs; do not delete the original data.
 
-Do not merge files from different releases.
+## Entity IDs and automation migration
 
-## Initial configuration and migration
+The independent domain registers new device and entity registry entries. Disabling the old integration does not release its registered entity IDs. Home Assistant may therefore create new entity IDs ending in `_2` or another numeric suffix. The migration wizard warns about this even when settings and history are imported successfully. Automatic entity/device reassignment, area migration, dashboard updates and recorder/statistics migration are **not implemented**. Keep the old entry disabled, map each new entity to its old equivalent, and update dashboards or automations manually. After successful verification and with a backup, inspect the new integration's entities under Settings → Devices & services → SmartTub Enhanced. If you want to retain the original IDs, first free them (for example by renaming the corresponding disabled legacy entities), then rename the new entities to the original IDs. Alternatively, update dashboard and automation references to the new IDs. Check Energy Dashboard sources, recorder/statistics continuity and custom actions separately. Keep the old entry disabled for rollback until migration is fully verified; do not delete it before importing and checking the stored data.
 
-Open Configure to select Lighting commissioning, Command timing and confirmation, Advanced diagnostics, or Energy and temperature performance. See the corresponding guides in the README.
+Standard light, switch, climate and select actions are unchanged. Custom SmartTub actions now use `smarttub_enhanced.set_primary_filtration`, `smarttub_enhanced.set_secondary_filtration`, `smarttub_enhanced.reset_reminder` and `smarttub_enhanced.snooze_reminder`. Update custom action references before re-enabling automations.
 
-Existing configuration and lighting unique IDs are preserved in the implementation. Circulation pumps become read-only binary sensors and reported two-speed pumps become select entities; their previous switch IDs may become unavailable. Some old unsupported diagnostics are removed. From 1.0.1, the Estimated energy today sensor is also removed from the entity registry for this config entry; update any dashboard or automation that references it. Review dashboards, automations and effect-name comparisons after migration.
+## Test and rollback
 
-Verify pumps briefly and only with water at the proper level. Confirm light effects and thermostat state via the official app/physical controls. Never run a pump dry or induce faults for testing. Test energy estimates against the app and allow sufficient time for thermal history.
+Verify equipment briefly and safely with proper water level, using the manufacturer's controls to confirm results. Never run pumps dry or induce faults. Confirm lighting commissioning profiles, pump control, thermostat, filtration, reminders, diagnostic entities and the cumulative ledger. Do not run both integrations against the same spa.
 
-## Rollback
+To roll back, disable the new entry first, restore the prior custom component if necessary, restart and re-enable the old entry. The original options and history are not intentionally changed by the import. Restore the full backup if registry or recorder changes need reversal.
 
-- **Marketplace install:** Restore the full Home Assistant backup you made before installation. Do not use **Delete and uninstall** to switch back: Marketplace may require removing the integration setup, which can also remove its devices and entities. An in-place uninstall that preserves the setup has not been verified.
-- **Manual install:** Move the enhanced `custom_components/smarttub` directory outside `custom_components`, or restore the complete prior custom version, then restart Home Assistant. With no custom version installed, Core should load the built-in integration. If the setup or entity IDs don't recover, restore the pre-install backup.
+## Validation and limitations
 
-Do not edit `.storage` by hand.
-
-## Development validation
-
-Use Python compatible with the target HA version. The repository contains offline calculation and command tests, a packaging/syntax check at tools/validate_baseline.py, and upstream test snapshots requiring Home Assistant's test infrastructure. These checks are not a substitute for live testing on the target spa. See the changelog for test status.
+The maintainer reported successful manual setup and migration on a Jacuzzi J-375, with some entity IDs requiring manual correction. Full regression testing, rollback and Marketplace upgrades from the older domain have not been independently validated. The independent domain can be evaluated for default catalogue submission; acceptance is not guaranteed.

@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-path = Path(__file__).resolve().parents[1] / "custom_components/smarttub/commissioning.py"
+path = Path(__file__).resolve().parents[1] / "custom_components/smarttub_enhanced/commissioning.py"
 spec = importlib.util.spec_from_file_location("smarttub_commissioning_test", path)
 cm = importlib.util.module_from_spec(spec)
 sys.modules[spec.name] = cm

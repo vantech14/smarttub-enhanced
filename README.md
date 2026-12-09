@@ -25,7 +25,7 @@ Special thanks to **[Matt Zimmerman (@mdz)](https://github.com/mdz)**, the origi
 
 Thanks also to the Home Assistant contributors and maintainers. SmartTub Enhanced builds on their work; it does not replace or claim authorship of the original projects. The Home Assistant-derived code is licensed under Apache 2.0, and the embedded python-smarttub library retains its MIT licence and original copyright notice. See [upstream sources and attribution](docs/UPSTREAM.md).
 
-> **Release status:** Version 1.0.0 is the first public-release version, based on the 0.8.3 build confirmed working by the maintainer on a Jacuzzi J-375. Support for other models and controller generations is not yet comprehensively validated. This is a cloud-dependent community integration, not an official Jacuzzi, SmartTub or Home Assistant product.
+> **Important upgrade notice — V1.1.0:** SmartTub Enhanced now has its own `smarttub_enhanced` domain rather than overriding the built-in `smarttub` integration. This makes independent installation and future Marketplace catalogue submission easier; catalogue acceptance is not guaranteed. Existing users must follow the [migration guide](docs/INSTALLATION.md), retain the disabled original entry until migration is verified, and check for entity IDs ending in `_2`.
 
 ## What can SmartTub Enhanced do?
 
@@ -160,22 +160,15 @@ Downloadable diagnostics include account-session API statistics and per-spa comm
 
 **Home Assistant Core 2026.12.0 or later is the declared minimum.** Later versions and different spa models may need additional compatibility testing. A SmartTub account with working cloud access to the spa is required.
 
-SmartTub Enhanced uses the existing `smarttub` integration domain. It replaces the built-in component while installed and is not intended to run as a second integration beside it.
+From V1.1.0, SmartTub Enhanced uses its own `smarttub_enhanced` domain. It no longer overrides the built-in SmartTub integration. Disable any existing SmartTub entry for the same account before setup; do not delete it if you want to copy its settings and stored history. This is not an automatic in-place upgrade.
 
 ### Marketplace custom repository
 
-1. Create a full Home Assistant backup. If SmartTub is already set up, record its entity IDs and keep the existing entry under **Settings → Devices & services**.
-2. Open **Settings → Marketplace → Add from link** and paste `https://github.com/vantech14/smarttub-enhanced`.
-3. Connect GitHub if prompted and select **Integration** if asked for the repository type.
-4. Open SmartTub Enhanced, install a published release and accept the built-in integration replacement warning if shown. Restart Home Assistant after replacing the built-in integration.
-5. After restart, check that your existing SmartTub entry and entities are working. Only add SmartTub if you don't already have an entry.
-6. Open **Configure** to commission lights, adjust command timing and enable optional monitoring.
-
-The repository includes the `hacs.json` metadata that Marketplace requires. Marketplace installation and migration have not yet been validated end to end for this release.
+Use the installation button above, or add `https://github.com/vantech14/smarttub-enhanced` as a custom repository through Settings → Marketplace and select the V1.1.0 release. For existing V1.0.x installations, follow the [migration guide](docs/INSTALLATION.md) rather than assuming an in-place upgrade. Manual migration has been reported successful on the maintainer's Jacuzzi J-375; Marketplace upgrades across the domain change have not been validated end to end. Do not use both integrations to control the same spa.
 
 ### Manual installation
 
-Download the chosen release archive, extract it and copy the complete `custom_components/smarttub` directory into your Home Assistant configuration's `custom_components` directory. Replace older custom versions as a complete directory, never merge files from different versions. Restart Home Assistant.
+Download the chosen release archive, extract it and copy the complete `custom_components/smarttub_enhanced` directory into your Home Assistant configuration's `custom_components` directory. Replace older custom versions as a complete directory, never merge files from different versions. Restart Home Assistant.
 
 [Detailed installation, upgrade and rollback instructions](docs/INSTALLATION.md)
 

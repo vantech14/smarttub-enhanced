@@ -13,6 +13,7 @@ from .energy import (
     EnergyLedger, energy_periods, parse_buckets, previous_month,
 )
 from .telemetry import error_label
+from .const import DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
 TIMEOUT = 15
@@ -21,7 +22,7 @@ MONTHLY_SECONDS = 6 * 3600
 
 def storage_key(entry, spa, kind):
     spa_key = hashlib.sha256(str(spa.id).encode()).hexdigest()[:24]
-    return f"smarttub.{entry.entry_id}.{spa_key}.{kind}"
+    return f"{DOMAIN}.{entry.entry_id}.{spa_key}.{kind}"
 
 
 class EnergyMonitor:

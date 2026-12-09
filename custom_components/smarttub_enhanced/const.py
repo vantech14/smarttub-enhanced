@@ -2,9 +2,10 @@
 
 from enum import StrEnum
 
-DOMAIN = "smarttub"
+DOMAIN = "smarttub_enhanced"
+LEGACY_DOMAIN = "smarttub"
 
-EVENT_SMARTTUB = "smarttub"
+EVENT_SMARTTUB = DOMAIN
 
 SCAN_INTERVAL = 30
 REMINDER_SCAN_INTERVAL = 6 * 60 * 60

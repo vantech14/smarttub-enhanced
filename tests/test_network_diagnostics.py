@@ -3,7 +3,7 @@ import importlib.util
 from pathlib import Path
 import unittest
 
-path = Path(__file__).resolve().parents[1] / "custom_components/smarttub/network_diagnostics.py"
+path = Path(__file__).resolve().parents[1] / "custom_components/smarttub_enhanced/network_diagnostics.py"
 spec = importlib.util.spec_from_file_location("smarttub_network_test", path)
 network = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(network)

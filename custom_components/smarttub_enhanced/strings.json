@@ -1,28 +1,30 @@
 {
   "config": {
     "abort": {
-      "already_configured": "Account is already configured"
+      "already_configured": "[%key:common::config_flow::abort::already_configured_account%]",
+      "legacy_active": "Disable the existing SmartTub integration for this account before setting up SmartTub Enhanced. Do not delete it if you want to import its settings.",
+      "legacy_changed": "The previous SmartTub entry changed during setup. Disable it and start again."
     },
     "error": {
-      "invalid_auth": "Invalid authentication"
+      "invalid_auth": "[%key:common::config_flow::error::invalid_auth%]"
     },
     "step": {
       "reauth_confirm": {
         "data": {
-          "email": "Email",
-          "password": "Password"
+          "email": "[%key:common::config_flow::data::email%]",
+          "password": "[%key:common::config_flow::data::password%]"
         },
         "data_description": {
-          "email": "The email address associated with your SmartTub account",
-          "password": "The password for your SmartTub account"
+          "email": "[%key:component::smarttub_enhanced::config::step::user::data_description::email%]",
+          "password": "[%key:component::smarttub_enhanced::config::step::user::data_description::password%]"
         },
         "description": "The SmartTub integration needs to re-authenticate your account",
-        "title": "Authentication expired for {name}"
+        "title": "[%key:common::config_flow::title::reauth%]"
       },
       "user": {
         "data": {
-          "email": "Email",
-          "password": "Password"
+          "email": "[%key:common::config_flow::data::email%]",
+          "password": "[%key:common::config_flow::data::password%]"
         },
         "data_description": {
           "email": "The email address associated with your SmartTub account",
@@ -30,6 +32,13 @@
         },
         "description": "Enter your SmartTub email address and password to log in",
         "title": "Login"
+      },
+      "legacy_import": {
+        "title": "Import previous SmartTub settings?",
+        "description": "A disabled SmartTub entry for this account was found. You can copy its settings, lighting profiles and stored energy and thermal history without deleting the original.\n\n**Important: Check your entity IDs after setup.** Because the previous integration still exists, Home Assistant may assign new entity IDs ending in `_2` or another numeric suffix. Entity IDs, dashboards and automations are not migrated automatically.\n\nOnce you have confirmed the new integration and imported data work correctly, check the new entities under Settings → Devices & services → SmartTub Enhanced. Update references or manually rename entities once the original IDs are free. Keep the old integration disabled until you have verified the migration and made a backup.",
+        "data": {
+          "copy_legacy": "Copy previous settings and history"
+        }
       }
     }
   },
@@ -214,7 +223,7 @@
       "fields": {
         "days": {
           "description": "The number of days when the next reminder should trigger.",
-          "name": "Days"
+          "name": "[%key:component::smarttub_enhanced::services::snooze_reminder::fields::days::name%]"
         }
       },
       "name": "Reset a reminder"
@@ -238,7 +247,7 @@
       "fields": {
         "mode": {
           "description": "The secondary filtration mode.",
-          "name": "Mode"
+          "name": "[%key:common::config_flow::data::mode%]"
         }
       },
       "name": "Update secondary filtration settings"

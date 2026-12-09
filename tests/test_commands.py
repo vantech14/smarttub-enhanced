@@ -11,7 +11,7 @@ from types import ModuleType, SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-path = Path(__file__).resolve().parents[1] / "custom_components/smarttub/command_manager.py"
+path = Path(__file__).resolve().parents[1] / "custom_components/smarttub_enhanced/command_manager.py"
 package = ModuleType("smarttub_test")
 package.__path__ = [str(path.parent)]
 sys.modules[package.__name__] = package

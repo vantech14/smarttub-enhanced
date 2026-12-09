@@ -1,6 +1,6 @@
 # SmartTub Enhanced — development specification
 
-Status: historical design and test plan. The original targets below are retained for provenance and may differ from the implemented 1.0.0 release; use the README, current user guides and changelog for actual behaviour. Target baseline Home Assistant Core 2026.12.0 and python-smarttub 0.0.47. See UPSTREAM.md for verified provenance.
+Status: historical design and test plan. V1.1.0 introduces a separate smarttub_enhanced domain; the replacement-domain goals below refer to V1.0.x. See INSTALLATION.md for the independent-domain migration guide. The original targets below are retained for provenance and may differ from the implemented 1.0.0 release; use the README, current user guides and changelog for actual behaviour. Target baseline Home Assistant Core 2026.12.0 and python-smarttub 0.0.47. See UPSTREAM.md for verified provenance.
 
 ## Goals and compatibility
 - Replacement custom integration in custom_components/smarttub, domain smarttub; display name SmartTub Enhanced. Preserve config entries, device/unique IDs and automations wherever possible; verify migration and rollback before release.

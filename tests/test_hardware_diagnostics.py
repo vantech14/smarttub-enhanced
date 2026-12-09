@@ -4,7 +4,7 @@ from datetime import timedelta
 from pathlib import Path
 import unittest
 
-path = Path(__file__).resolve().parents[1] / "custom_components/smarttub/hardware_diagnostics.py"
+path = Path(__file__).resolve().parents[1] / "custom_components/smarttub_enhanced/hardware_diagnostics.py"
 spec = importlib.util.spec_from_file_location("smarttub_hardware_test", path)
 hardware = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(hardware)

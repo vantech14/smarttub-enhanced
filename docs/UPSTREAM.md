@@ -64,3 +64,7 @@ Licences: Home Assistant Apache 2.0 (root LICENSE and upstream/home-assistant/LI
 | `upstream/python-smarttub/tests/test_pump.py` | `8bcb8ceefe8517b365032dea598bc9129ce08085` |
 | `upstream/python-smarttub/tests/test_reminder.py` | `75906435e3cd78429abf49b912b989676bdd2166` |
 | `upstream/python-smarttub/tests/test_spa.py` | `1ca69f0a45d74466940f9072953294525e4fa4ff` |
+
+## Integration brand image
+
+The local `brand/icon.png` is the existing SmartTub identification image from [Home Assistant Brands](https://github.com/home-assistant/brands/blob/master/core_integrations/smarttub/icon.png) (Git blob `b6188ad1c8c06fdfeea5f967f37db3c2c14229c9`). Product names and trademarks belong to their respective owners. The image is used solely to identify compatible equipment and does not imply endorsement or affiliation.

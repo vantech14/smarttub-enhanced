@@ -3,9 +3,9 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
-from custom_components.smarttub.api import APIError
-from custom_components.smarttub.const import ATTR_ERRORS, ATTR_REMINDERS, ATTR_STATUS
-from custom_components.smarttub.controller import SmartTubController
+from custom_components.smarttub_enhanced.api import APIError
+from custom_components.smarttub_enhanced.const import ATTR_ERRORS, ATTR_REMINDERS, ATTR_STATUS
+from custom_components.smarttub_enhanced.controller import SmartTubController
 
 
 class PollingTests(unittest.IsolatedAsyncioTestCase):

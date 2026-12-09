@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-path = Path(__file__).resolve().parents[1] / "custom_components/smarttub/telemetry.py"
+path = Path(__file__).resolve().parents[1] / "custom_components/smarttub_enhanced/telemetry.py"
 spec = importlib.util.spec_from_file_location("smarttub_telemetry_test", path)
 tm = importlib.util.module_from_spec(spec)
 sys.modules[spec.name] = tm

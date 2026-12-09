@@ -4,7 +4,7 @@ from datetime import date, timedelta
 from pathlib import Path
 import unittest
 
-path = Path(__file__).resolve().parents[1] / "custom_components/smarttub/energy.py"
+path = Path(__file__).resolve().parents[1] / "custom_components/smarttub_enhanced/energy.py"
 spec = importlib.util.spec_from_file_location("smarttub_energy_test", path)
 energy = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(energy)

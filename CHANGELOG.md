@@ -1,9 +1,17 @@
 # Changelog
 
+## 1.1.0 — Independent integration
+
+- Move the installable component to `custom_components/smarttub_enhanced` and register its own domain, device identifiers, custom actions and storage namespace. The display name remains SmartTub Enhanced. The separate domain avoids overriding the built-in integration and is intended to simplify Marketplace installation and future catalogue submission; acceptance is not guaranteed.
+- Require disabling a matching legacy SmartTub entry before setup. Offer explicit opt-in copying of its settings and available stored energy and thermal history without deleting the source or overwriting destination stores.
+- Package the existing SmartTub identification icon locally for the independent domain.
+- Warn in the migration wizard and installation guide that retained legacy entity registry entries can cause `_2` or other numeric suffixes. Advise users to check and reconcile entity IDs after setup.
+- Update tests, packaging checks and migration documentation. Existing entity/device registry entries, recorder statistics and dashboards are not automatically reassigned. The maintainer reported successful manual migration on a Jacuzzi J-375, including manual correction of duplicate entity IDs. Full regression, rollback and Marketplace domain-change upgrades have not been independently validated. See the installation guide before upgrading.
+
 ## 1.0.1 — Energy sensor cleanup
 
 - Remove the Estimated energy today sensor: the official app shows completed days on the development J-375 and current-day API records have not been verified. Clean up its obsolete entity registry entry only for the matching SmartTub config entry. Update any dashboards or automations that used it.
-- Retain existing daily/monthly query windows, fixed conversion factor 22, hourly daily polling, six-hour monthly polling and completed-day cumulative accounting. Update documentation and translations. All seven offline energy tests passed against the verified source and test Git blob hashes. Live migration testing pending.
+- Retain existing daily/monthly query windows, fixed conversion factor 22, hourly daily polling, six-hour monthly polling and completed-day cumulative accounting. Update documentation and translations. Offline energy regression tests are included; execution was not independently verified for that release. Live migration testing was pending.
 
 ## 1.0.0 — First public release
 

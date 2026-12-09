@@ -41,6 +41,7 @@ from .energy import OPTION_ENERGY
 from .energy_coordinator import EnergyMonitor
 from .thermal_tracking import OPTION_THERMAL
 from .thermal_monitor import ThermalMonitor
+from .migration import async_import_history, matching_legacy_entries
 from .telemetry import ApiTelemetry, SpaCommunication, error_label
 
 _LOGGER = logging.getLogger(__name__)
@@ -90,7 +91,10 @@ class SmartTubController:
         ) as err:
             raise ConfigEntryNotReady from err
 
+        if any(old.disabled_by is None for old in matching_legacy_entries(self._hass, self._account.id)):
+            raise ConfigEntryNotReady("Disable the previous SmartTub integration for this account")
         self.spas = await self._account.get_spas()
+        await async_import_history(self._hass, entry, self.spas, self._account.id)
         self.communication = {spa.id: SpaCommunication() for spa in self.spas}
 
         self.coordinator = DataUpdateCoordinator(

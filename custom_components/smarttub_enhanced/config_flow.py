@@ -14,6 +14,7 @@ from homeassistant.core import callback
 from homeassistant.const import CONF_EMAIL, CONF_PASSWORD
 
 from .const import ATTR_LIGHTS, DOMAIN
+from .migration import LEGACY_ENTRY_ID, matching_legacy_entries
 from .light_profiles import OPTION_PROFILES
 from .command_manager import OPTION_DEBOUNCE, OPTION_CONFIRM, DEBOUNCE_SECONDS, CONFIRM_SECONDS
 from .commissioning import (
@@ -64,6 +65,14 @@ class SmartTubConfigFlow(ConfigFlow, domain=DOMAIN):
 
                 if self.source != SOURCE_REAUTH:
                     self._abort_if_unique_id_configured()
+                    legacy = matching_legacy_entries(self.hass, account.id)
+                    if any(entry.disabled_by is None for entry in legacy):
+                        return self.async_abort(reason="legacy_active")
+                    if len(legacy) == 1:
+                        self._legacy_credentials = dict(user_input)
+                        self._legacy_entry_id = legacy[0].entry_id
+                        self._legacy_account_id = account.id
+                        return await self.async_step_legacy_import()
                     return self.async_create_entry(
                         title=user_input[CONF_EMAIL], data=user_input
                     )
@@ -71,11 +80,37 @@ class SmartTubConfigFlow(ConfigFlow, domain=DOMAIN):
                 # this is a reauth attempt
                 self._abort_if_unique_id_mismatch(reason="already_configured")
                 return self.async_update_reload_and_abort(
-                    self._get_reauth_entry(), data=user_input
+                    self._get_reauth_entry(),
+                    data={**self._get_reauth_entry().data, **user_input},
                 )
 
         return self.async_show_form(
             step_id="user", data_schema=DATA_SCHEMA, errors=errors
+        )
+
+    async def async_step_legacy_import(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Explicitly opt into copying settings and history from a disabled entry."""
+        if user_input is not None:
+            legacy = self.hass.config_entries.async_get_entry(self._legacy_entry_id)
+            matching = matching_legacy_entries(self.hass, self._legacy_account_id)
+            if (legacy is None or legacy not in matching or legacy.disabled_by is None
+                    or any(old.disabled_by is None for old in matching)):
+                return self.async_abort(reason="legacy_changed")
+            credentials = dict(self._legacy_credentials)
+            options = {}
+            if user_input["copy_legacy"] == "yes":
+                credentials[LEGACY_ENTRY_ID] = legacy.entry_id
+                options = dict(legacy.options)
+            return self.async_create_entry(
+                title=credentials[CONF_EMAIL], data=credentials, options=options
+            )
+        return self.async_show_form(
+            step_id="legacy_import",
+            data_schema=probatio.Schema({
+                probatio.Required("copy_legacy", default="no"): probatio.In({"yes": "Copy settings and history", "no": "Start fresh"}),
+            }),
         )
 
     async def async_step_reauth(

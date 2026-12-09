@@ -4,7 +4,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import unittest
 
-path = Path(__file__).resolve().parents[1] / "custom_components/smarttub/thermal_tracking.py"
+path = Path(__file__).resolve().parents[1] / "custom_components/smarttub_enhanced/thermal_tracking.py"
 spec = importlib.util.spec_from_file_location("smarttub_thermal_test", path)
 thermal = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(thermal)

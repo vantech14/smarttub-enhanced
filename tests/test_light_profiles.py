@@ -4,7 +4,7 @@ from pathlib import Path
 import sys
 import unittest
 
-path = Path(__file__).resolve().parents[1] / "custom_components/smarttub/light_profiles.py"
+path = Path(__file__).resolve().parents[1] / "custom_components/smarttub_enhanced/light_profiles.py"
 spec = importlib.util.spec_from_file_location("smarttub_light_profiles_test", path)
 lp = importlib.util.module_from_spec(spec)
 sys.modules[spec.name] = lp

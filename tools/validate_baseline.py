@@ -1,14 +1,14 @@
-"""Static checks for the SmartTub Enhanced 0.1.0 baseline."""
+"""Static checks for the independent SmartTub Enhanced integration."""
 import ast
 import json
 from pathlib import Path
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
-COMPONENT = ROOT / "custom_components" / "smarttub"
+COMPONENT = ROOT / "custom_components" / "smarttub_enhanced"
 assert sys.version_info >= (3, 14, 2), "Use Python >=3.14.2 for target HA"
 manifest = json.loads((COMPONENT / "manifest.json").read_text())
-assert manifest["domain"] == "smarttub"
+assert manifest["domain"] == "smarttub_enhanced"
 assert manifest["version"]
 assert "python-smarttub" not in " ".join(manifest["requirements"]).lower()
 assert (COMPONENT / "api" / "LICENSE").read_bytes() == (ROOT / "upstream/python-smarttub/LICENSE").read_bytes()
