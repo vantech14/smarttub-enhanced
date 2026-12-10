@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.1.2 — Thermal learning compatibility
+
+- Learn from successful operational snapshots even if legacy online status and timestamp are absent. Explicit offline reports, stale status or water data, invalid heater states and failed operational polls remain protected.
+- Allow distinct temperature observations up to six hours apart, retaining the 15-minute minimum, median calculation and existing 14-day storage. Positive heating ETA requires a temperature sample no older than 90 minutes.
+- Expose learning status and rejection counters in sensor attributes and downloadable diagnostics. No additional API requests, entity ID changes or recommissioning.
+- Add offline regression tests for missing legacy status, sparse cooling samples, stale data and interrupted communication. Live spa validation pending.
+
 ## 1.1.1 — Marketplace validation compatibility
 
 - Order manifest keys to comply with Hassfest requirements.

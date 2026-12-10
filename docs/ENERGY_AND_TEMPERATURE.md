@@ -39,7 +39,7 @@ The thermostat's configured target remains a target even when lowered to avoid h
 
 ## Historical thermal learning
 
-The integration samples distinct water-temperature timestamps during observed heater ON and OFF segments. It rejects invalid or excessively stale data and breaks observation continuity when polls are interrupted or heater state changes.
+The integration samples distinct water-temperature timestamps during observed heater ON and OFF segments. Successful operational fullStatus responses supply observations; legacy online fields may be absent. Explicit offline reports, missing/stale spa status or water timestamps, invalid heater states and failed polls break learning continuity. The status and water age limits and maximum sample interval are six hours; a successful cloud response alone does not establish physical spa connectivity. Positive heating ETA still requires a water reading within 90 minutes. Existing rate sensors expose learning status and rejection counters; downloadable diagnostics include the same information.
 
 Positive heating rates are learned from rising temperature while the heater is ON. Positive cooling rates represent falling temperature while OFF. Each accepted interval spans at least 15 minutes; at least two intervals and 30 minutes of valid combined evidence are required before a rate appears. The median of the recent valid intervals is used over a rolling 14-day history (bounded to the latest 1,024 observations). No new API polling is needed.
 

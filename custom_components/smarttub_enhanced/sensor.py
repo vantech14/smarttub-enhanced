@@ -248,7 +248,8 @@ class SmartTubThermalSensor(SmartTubEntity, SensorEntity):
         return {"estimated": True, "history_days": 14,
                 "heating_intervals": sum(x["mode"] == "ON" for x in self.monitor.history.rates),
                 "cooling_intervals": sum(x["mode"] == "OFF" for x in self.monitor.history.rates),
-                "persistent_history": self.monitor.storage_ok}
+                "persistent_history": self.monitor.storage_ok,
+                **self.monitor.history.diagnostics()}
 
 
 class SmartTubLastCommunication(SmartTubEntity, SensorEntity):
