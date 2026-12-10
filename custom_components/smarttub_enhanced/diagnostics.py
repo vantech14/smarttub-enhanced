@@ -40,6 +40,10 @@ async def async_get_config_entry_diagnostics(
                 ),
                 "operational_communication": controller.communication[spa_id].snapshot(),
                 "consecutive_operational_poll_failures": controller._failed_polls.get(spa_id, 0),
+                "thermal_learning": (
+                    controller.thermal_monitors[spa_id].history.diagnostics()
+                    if spa_id in controller.thermal_monitors else None
+                ),
                 "command_confirmation": {
                     "pending_count": controller.commands[spa_id].pending_count,
                     "last_results": dict(controller.commands[spa_id].results),
