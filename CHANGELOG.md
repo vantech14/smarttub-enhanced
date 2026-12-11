@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.1.3 — Temperature-led thermal learning
+
+- Retain temperature references across heater transitions and unchanged readings. Learn from distinct source timestamps and a minimum 0.5°C change over 15 minutes to 48 hours, including slow summer cooling and short heating cycles.
+- Publish provisional rates after one credible interval, retaining the rolling 14-day median and existing stored observations. Heater activity supplies evidence for warming and excludes significantly heated cooling intervals. Rates are net observed changes, not instantaneous heater output.
+- Keep offline, stale-status, poll-gap and restart protection. Separate the longer learning window from stricter live ETA freshness checks.
+- Expose reference timestamps, heater evidence, observation counters and provisional status in existing diagnostics. No added API requests or changes to equipment control, entity IDs or storage keys.
+- Extend offline regression tests. Live spa validation pending.
+
 ## 1.1.2 — Thermal learning compatibility
 
 - Learn from successful operational snapshots even if legacy online status and timestamp are absent. Explicit offline reports, stale status or water data, invalid heater states and failed operational polls remain protected.

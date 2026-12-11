@@ -39,9 +39,11 @@ The thermostat's configured target remains a target even when lowered to avoid h
 
 ## Historical thermal learning
 
-The integration samples distinct water-temperature timestamps during observed heater ON and OFF segments. Successful operational fullStatus responses supply observations; legacy online fields may be absent. Explicit offline reports, missing/stale spa status or water timestamps, invalid heater states and failed polls break learning continuity. The status and water age limits and maximum sample interval are six hours; a successful cloud response alone does not establish physical spa connectivity. Positive heating ETA still requires a water reading within 90 minutes. Existing rate sensors expose learning status and rejection counters; downloadable diagnostics include the same information.
+The integration learns from distinct water-temperature timestamps received through successful operational fullStatus responses. It retains the reference across heater transitions and unchanged readings, accepting changes of at least 0.5°C over intervals of 15 minutes to 48 hours. Status and water timestamps must be valid and no more than 48 hours old for learning; explicit offline reports, failed polls, long poll gaps and restarts break continuity. Missing legacy online or heater fields do not by themselves prevent observation.
 
-Positive heating rates are learned from rising temperature while the heater is ON. Positive cooling rates represent falling temperature while OFF. Each accepted interval spans at least 15 minutes; at least two intervals and 30 minutes of valid combined evidence are required before a rate appears. The median of the recent valid intervals is used over a rolling 14-day history (bounded to the latest 1,024 observations). No new API polling is needed.
+Positive heating rates are net temperature rises with observed active-heating evidence. Positive cooling rates are net temperature falls without significant intervening observed heating. Passive warming is excluded from heating ETA learning; cooling with unknown heater state represents net cooling, not verified passive cooling. Mixed heating intervals can underestimate the true active heating rate. One credible interval provides a provisional rate, with the median of recent valid intervals used over a rolling 14-day history (bounded to the latest 1,024 observations). Existing stored rates remain compatible. No new API polling is needed.
+
+Existing sensor attributes and downloadable diagnostics expose reference temperature/time, observation and rejection counts, last interval heater evidence and provisional-rate indicators.
 
 | Sensor | Meaning |
 | --- | --- |
@@ -52,6 +54,6 @@ Positive heating rates are learned from rising temperature while the heater is O
 
 Rates start unknown and can remain unknown if water temperature does not change. Both historical rates remain available during the opposite heater state while enough valid history remains. Stored observations survive reloads and restarts, but measurement intervals do not bridge downtime. Existing HA recorder history is not imported.
 
-Time to setpoint is estimated as remaining temperature rise divided by the learned heating rate. A positive countdown requires fresh observations and heater ON. If the current temperature already meets or exceeds the target, the duration is zero and no ready timestamp is supplied. If the heater is OFF below target, the estimate is unknown.
+Time to setpoint is estimated as remaining temperature rise divided by the learned heating rate. A positive countdown requires heater ON, a water reading no older than 90 minutes and spa status no older than six hours. If water already meets or exceeds the target and both status and water readings are within six hours, the duration is zero and no ready timestamp is supplied. Older cached values do not establish a live ETA. If the heater is OFF below target, the estimate is unknown.
 
 Heating conditions, outdoor temperature, cover position, water use and power availability can change the actual time. The calculation is an estimate, not a scheduler or guarantee. It does not modify the setpoint or operate the heater.
