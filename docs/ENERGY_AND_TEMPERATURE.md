@@ -33,7 +33,7 @@ Completed-day records arrive with delay; Energy Dashboard consumption is attribu
 
 ## Temperature and setpoint
 
-Water temperature and temperature setpoint are available as dedicated measurement sensors from the same status data used by the climate entity. The optional temperature-update timestamp is a diagnostic entity.
+The dedicated water temperature and setpoint sensors read `fullStatus`. The climate entity can also retrieve the setpoint from `/status` when `fullStatus` omits it. The optional temperature-update timestamp is a diagnostic entity.
 
 The thermostat's configured target remains a target even when lowered to avoid heating. The reported heater action, not the climate entity's always-heat HVAC mode, determines thermal learning.
 

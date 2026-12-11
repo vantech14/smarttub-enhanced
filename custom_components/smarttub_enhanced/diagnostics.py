@@ -51,7 +51,7 @@ async def async_get_config_entry_diagnostics(
                     "recent_history": list(controller.commands[spa_id].history),
                     "debounce_seconds": controller.commands[spa_id].debounce,
                     "confirmation_seconds": controller.commands[spa_id].confirmation,
-                    "unresolved_devices": [f"{kind}:{key}" for kind, items in controller.commands[spa_id]._uncertain.items() for key in items],
+                    "unresolved_devices": controller.commands[spa_id].unresolved_commands,
                 },
                 "lighting_commissioning": {
                     "active": controller.commands[spa_id].commissioning is not None,

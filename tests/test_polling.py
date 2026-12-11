@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock
 from custom_components.smarttub_enhanced.api import APIError
 from custom_components.smarttub_enhanced.const import ATTR_ERRORS, ATTR_REMINDERS, ATTR_STATUS
 from custom_components.smarttub_enhanced.controller import SmartTubController
+from custom_components.smarttub_enhanced.telemetry import SpaCommunication
 
 
 class PollingTests(unittest.IsolatedAsyncioTestCase):
@@ -19,6 +20,7 @@ class PollingTests(unittest.IsolatedAsyncioTestCase):
             get_errors=AsyncMock(return_value=[]),
         )
         self.controller.spas = [self.spa]
+        self.controller.communication[self.spa.id] = SpaCommunication()
 
     async def test_operational_poll_skips_reminders(self):
         data = await self.controller._get_spa_data(self.spa)

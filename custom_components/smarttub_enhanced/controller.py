@@ -302,9 +302,9 @@ class SmartTubController:
         pumps = {pump.id: pump for pump in full_status.pumps}
         lights = {light.zone: light for light in full_status.lights}
         if manager is not None:
+            await manager.async_observe_config(full_status, revision)
             pumps = manager.observe_full(ATTR_PUMPS, pumps, revision)
             lights = manager.observe_full(ATTR_LIGHTS, lights, revision)
-            manager.observe_full("config", manager.config_values(full_status), revision)
         return {
             ATTR_STATUS: full_status,
             ATTR_PUMPS: pumps,

@@ -1,6 +1,6 @@
 """Offline tests for UTC period calculations and persistent energy ledger."""
 import importlib.util
-from datetime import date, timedelta
+from datetime import date
 from pathlib import Path
 import unittest
 

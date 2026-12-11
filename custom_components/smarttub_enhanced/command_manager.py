@@ -10,6 +10,7 @@ import math
 from time import monotonic
 from typing import Any
 
+from .const import DEFAULT_MAX_TEMP, DEFAULT_MIN_TEMP
 from .pump_model import next_speed, pump_kind
 
 _LOGGER = logging.getLogger(__name__)
@@ -26,6 +27,10 @@ KINDS = ("pumps", "lights", "config")
 CONFIG_TEMPERATURE = "setTemperature"
 CONFIG_HEAT_MODE = "heatMode"
 CONFIG_HEAT_MODES = ("AUTO", "ECONOMY", "DAY", "READY")
+CONFIG_KEYS = (CONFIG_TEMPERATURE, CONFIG_HEAT_MODE)
+
+type ConfigValue = float | str
+type ConfigReading = tuple[ConfigValue, str]
 
 
 @dataclass
@@ -54,6 +59,7 @@ class CommandManager:
         self._tasks = {}
         self._active = {kind: {} for kind in KINDS}
         self._uncertain = {kind: {} for kind in KINDS}
+        self._config_recovery: dict[str, ConfigReading] = {}
         self._wake = {kind: asyncio.Event() for kind in KINDS}
         self.debounce = debounce
         self.confirmation = confirmation
@@ -66,19 +72,58 @@ class CommandManager:
         """Capture revisions before the fullStatus HTTP request."""
         return self._revision.copy()
 
+    def _accept_full(self, kind, revision):
+        return (
+            not (kind == "lights" and self.commissioning is not None)
+            and self._revision[kind] == revision[kind]
+            and not self._pending[kind]
+            and monotonic() >= self._guard_until[kind]
+        )
+
     def observe_full(self, kind, values, revision):
-        """Reject fullStatus responses racing targeted reads or pending writes."""
-        if (not (kind == "lights" and self.commissioning is not None)
-                and self._revision[kind] == revision[kind]
-                and not self._pending[kind]
-                and monotonic() >= self._guard_until[kind]):
+        """Merge a fullStatus snapshot for pumps or lights."""
+        if self._accept_full(kind, revision):
             self.confirmed[kind].update(values)
         return dict(self.confirmed[kind])
 
+    async def async_observe_config(self, state, revision) -> None:
+        """Refresh thermostat settings and reconcile ambiguous writes during polling."""
+        if not self._accept_full("config", revision):
+            return
+        values = self._config_values(state)
+        readings: dict[str, ConfigReading] = {
+            key: (value, "fullStatus") for key, value in values.items()
+        }
+        missing = set(CONFIG_KEYS) - readings.keys()
+        if missing:
+            try:
+                fallback = await self._get_status_config()
+            except Exception as err:
+                _LOGGER.debug("SmartTub thermostat fallback read failed: %s", self._error_label(err))
+            else:
+                readings.update({key: (fallback[key], "status") for key in missing if key in fallback})
+        if self._accept_full("config", revision):
+            self._reconcile_polled_config(readings)
+
+    def _reconcile_polled_config(self, readings: dict[str, ConfigReading]) -> None:
+        unresolved = self._uncertain["config"]
+        for key in CONFIG_KEYS:
+            reading = readings.get(key)
+            if key in unresolved:
+                previous = self._config_recovery.pop(key, None)
+                if reading is None:
+                    continue
+                if reading != previous:
+                    self._config_recovery[key] = reading
+                    continue
+                unresolved.pop(key)
+            if reading is not None:
+                self.confirmed["config"][key] = reading[0]
+
     @staticmethod
-    def config_values(state):
-        """Extract only confirmed thermostat settings, not water/heater telemetry."""
-        values = {}
+    def _config_values(state) -> dict[str, ConfigValue]:
+        """Extract thermostat settings from a status response."""
+        values: dict[str, ConfigValue] = {}
         raw = getattr(state, "set_temperature", None)
         if raw is not None and not isinstance(raw, bool):
             try:
@@ -93,6 +138,10 @@ class CommandManager:
         if isinstance(name, str):
             values[CONFIG_HEAT_MODE] = name
         return values
+
+    async def _get_status_config(self) -> dict[str, ConfigValue]:
+        async with asyncio.timeout(READ_SECONDS):
+            return self._config_values(await self.spa.get_status())
 
     def actual(self, kind, key):
         return self.confirmed[kind][key]
@@ -170,18 +219,34 @@ class CommandManager:
     def pending_count(self):
         return sum(len(items) for items in self._pending.values())
 
+    @property
+    def unresolved_commands(self) -> list[str]:
+        """Return the settings with a write still awaiting stable readback."""
+        return [f"{kind}:{key}" for kind, items in self._uncertain.items() for key in items]
+
+    @staticmethod
+    def _normalize_config_target(key, target):
+        if key == CONFIG_TEMPERATURE:
+            if (
+                isinstance(target, bool)
+                or not isinstance(target, (int, float))
+                or not DEFAULT_MIN_TEMP <= target <= DEFAULT_MAX_TEMP
+            ):
+                raise ValueError(
+                    f"Target temperature must be between {DEFAULT_MIN_TEMP:g} "
+                    f"and {DEFAULT_MAX_TEMP:g} degrees Celsius"
+                )
+            return round(float(target), 1)
+        if key != CONFIG_HEAT_MODE or target not in CONFIG_HEAT_MODES:
+            raise ValueError("Unsupported thermostat setting")
+        return target
+
     def submit(self, kind, key, target, *, light_method="combined"):
         """Publish requested state before starting any network operation."""
         if kind == "lights" and self.commissioning is not None:
             raise ValueError("Lighting commissioning is active")
         if kind == "config":
-            if key == CONFIG_TEMPERATURE:
-                if (isinstance(target, bool) or not isinstance(target, (int, float))
-                        or not math.isfinite(target) or not 18.5 <= target <= 40):
-                    raise ValueError("Target temperature must be between 18.5 and 40 degrees Celsius")
-                target = round(float(target), 1)
-            elif key != CONFIG_HEAT_MODE or target not in CONFIG_HEAT_MODES:
-                raise ValueError("Unsupported thermostat setting")
+            target = self._normalize_config_target(key, target)
         current = self._pending[kind].get(key)
         if current is not None and current.target == target and current.light_method == light_method:
             return
@@ -207,15 +272,11 @@ class CommandManager:
             self._tasks[kind] = self._spawn(self._run(kind), f"smarttub_{kind}_commands")
 
     async def _read(self, kind):
-        """Get all objects for the endpoint; keep confirmed and desired separate."""
+        """Read pumps or lights and update their targeted state."""
         async with asyncio.timeout(READ_SECONDS):
-            if kind == "config":
-                # Use the same authoritative endpoint as normal HA polling.
-                fresh = self.config_values(await self.spa.get_status_full())
-            else:
-                values = await (self.spa.get_pumps() if kind == "pumps" else self.spa.get_lights())
-                key_name = "id" if kind == "pumps" else "zone"
-                fresh = {getattr(item, key_name): item for item in values}
+            values = await (self.spa.get_pumps() if kind == "pumps" else self.spa.get_lights())
+        key_name = "id" if kind == "pumps" else "zone"
+        fresh = {getattr(item, key_name): item for item in values}
         self.confirmed[kind].update(fresh)
         self._revision[kind] += 1
         self._guard_until[kind] = monotonic() + FULL_GUARD_SECONDS
@@ -280,6 +341,9 @@ class CommandManager:
             detail["confirmation_seconds"] = round(monotonic() - began, 3)
 
     async def _execute(self, kind, request):
+        if kind == "config":
+            return await self._execute_config(request)
+
         # A fresh pump read is mandatory: toggle is not an absolute set command.
         # A light read also establishes a baseline and safely avoids duplicates.
         try:
@@ -292,17 +356,26 @@ class CommandManager:
         if unresolved is not None:
             # A new explicit request is not permission to blindly repeat an
             # ambiguous earlier write. Establish its expected state first.
-            # Light and thermostat writes are absolute, so an explicit new
-            # request may recover after stable readback; toggles must match the old target.
-            if not await self._confirm(kind, unresolved, stable_actual=kind in ("lights", "config")):
+            # Light writes are absolute, so an explicit new request may recover
+            # after stable readback. Toggles must match the old target.
+            if not await self._confirm(kind, unresolved, stable_actual=kind == "lights"):
                 return "previous_unconfirmed", "previous write remains unresolved"
             self._uncertain[kind].pop(request.key, None)
             fresh = self.confirmed[kind]
-        self.details[f"{kind}:{request.key}"]["actual"] = self._serializable(kind, self._state(kind, fresh[request.key]))
+        item = fresh[request.key]
+        self.details[f"{kind}:{request.key}"]["actual"] = self._serializable(kind, self._state(kind, item))
+        outcome = self._preflight_outcome(kind, request, item)
+        if outcome is not None:
+            return outcome
+        if kind == "lights":
+            return await self._execute_light(request)
+        return await self._execute_pump(request)
+
+    def _preflight_outcome(self, kind, request, item):
+        """Return an outcome if the requested action can finish without a write."""
         if kind == "pumps":
-            category = pump_kind(fresh[request.key])
             expected_category = "select" if isinstance(request.target, str) else "switch"
-            if category != expected_category:
+            if pump_kind(item) != expected_category:
                 return "preflight_failed", "pump type changed"
         if self._matches(kind, request):
             return "already_confirmed", None
@@ -311,14 +384,14 @@ class CommandManager:
         # send a stale command. The worker will process the latest queued target.
         if self._pending[kind].get(request.key) is not request:
             return "superseded", None
+        return None
 
-        if kind == "lights":
-            return await self._execute_light(request)
-        if kind == "config":
-            return await self._execute_config(request)
+    async def _execute_pump(self, request):
+        """Send a pump command and verify the resulting state."""
         if isinstance(request.target, str):
             return await self._execute_speed(request)
 
+        kind = "pumps"
         write_error = None
         began = monotonic()
         try:
@@ -335,29 +408,101 @@ class CommandManager:
         self._uncertain[kind][request.key] = request
         return ("write_unconfirmed" if write_error else "confirmation_timeout"), write_error
 
-    async def _execute_config(self, request):
-        """One absolute thermostat write, followed by bounded fullStatus readback."""
-        kind = "config"
-        detail = self.details[f"{kind}:{request.key}"]
+    async def _read_config_status(self, key: str, detail: dict[str, Any]) -> ConfigValue | None:
+        """Capture an alternate endpoint reading for a setting."""
+        try:
+            value = (await self._get_status_config()).get(key)
+        except Exception as err:
+            detail["status_endpoint_error"] = self._error_label(err)
+            return None
+        if value is not None:
+            detail["status_endpoint_actual"] = value
+        return value
+
+    async def _read_config(self, key: str, detail: dict[str, Any]) -> ConfigReading | None:
+        """Record a thermostat observation before accepting it as confirmed."""
+        async with asyncio.timeout(READ_SECONDS):
+            value = self._config_values(await self.spa.get_status_full()).get(key)
+        source = "fullStatus"
+        if value is None:
+            value = await self._read_config_status(key, detail)
+            source = "status"
+        else:
+            detail["full_status_actual"] = value
+        self._guard_until["config"] = monotonic() + FULL_GUARD_SECONDS
+        if value is not None:
+            detail["actual"], detail["actual_source"] = value, source
+            return value, source
+        return None
+
+    async def _confirm_config(
+        self, request: Request, detail: dict[str, Any], *, stable_actual: bool = False
+    ) -> bool:
+        """Accept two consecutive readings of the same value from one endpoint."""
+        began = monotonic()
+        previous = None
+        try:
+            async with asyncio.timeout(CONFIRM_SECONDS if self.confirmation is None else self.confirmation):
+                while True:
+                    try:
+                        reading = await self._read_config(request.key, detail)
+                    except Exception as err:
+                        detail["readback_error"] = self._error_label(err)
+                        previous = None
+                    else:
+                        if reading is None:
+                            detail["readback_error"] = detail.get("status_endpoint_error", "missing thermostat setting")
+                            previous = None
+                        elif not stable_actual and reading[0] != request.target:
+                            previous = None
+                        elif reading == previous:
+                            self.confirmed["config"][request.key] = reading[0]
+                            return True
+                        else:
+                            previous = reading
+                    await asyncio.sleep(POLL_SECONDS)
+        except TimeoutError:
+            return False
+        finally:
+            detail["confirmation_seconds"] = round(monotonic() - began, 3)
+
+    async def _execute_config(self, request: Request) -> tuple[str, str | None]:
+        """Reconcile an earlier write, then send and verify one absolute setting."""
+        key = request.key
+        detail = self.details[f"config:{key}"]
+        confirmed = self.confirmed["config"]
+        unresolved = self._uncertain["config"]
+        self._config_recovery.pop(key, None)
+        try:
+            reading = await self._read_config(key, detail)
+        except Exception as err:
+            return "preflight_failed", self._error_label(err)
+        if reading is None:
+            return "preflight_failed", detail.get("status_endpoint_error", "missing thermostat setting")
+        if key in unresolved:
+            if not await self._confirm_config(request, detail, stable_actual=True):
+                return "previous_unconfirmed", "previous write remains unresolved"
+            unresolved.pop(key)
+        else:
+            confirmed[key] = reading[0]
+        if confirmed[key] == request.target:
+            return "already_confirmed", None
+        if self._pending["config"].get(key) is not request:
+            return "superseded", None
+
         began = monotonic()
         write_error = None
         try:
             async with asyncio.timeout(WRITE_SECONDS):
-                await self.spa.request("PATCH", "config", {request.key: request.target})
+                await self.spa.request("PATCH", "config", {key: request.target})
         except Exception as err:
             write_error = self._error_label(err)
         detail["write_seconds"] = round(monotonic() - began, 3)
-        if await self._confirm(kind, request):
+        if await self._confirm_config(request, detail):
             return ("confirmed_after_write_error" if write_error else "confirmed"), write_error
-        # Compare the inherited /status endpoint for troubleshooting only.
-        # Do not report success from conflicting or stale alternative readback.
-        try:
-            async with asyncio.timeout(READ_SECONDS):
-                actual = self.config_values(await self.spa.get_status())
-            detail["status_endpoint_actual"] = actual.get(request.key)
-        except Exception as err:
-            detail["status_endpoint_error"] = self._error_label(err)
-        self._uncertain[kind][request.key] = request
+        # Capture the final alternate reading for diagnostics only.
+        await self._read_config_status(key, detail)
+        unresolved[key] = request
         return ("write_unconfirmed" if write_error else "confirmation_timeout"), write_error
 
     async def _compare_full_status(self, key, detail):
@@ -492,6 +637,61 @@ class CommandManager:
             **detail,
         })
 
+    def _handle_failure(self, kind, request, outcome, error):
+        # A newer absolute config request or light OFF can reconcile before writing.
+        queued = self._queue[kind].get(request.key)
+        preserve = queued is not None and (
+            kind == "config" or (kind == "lights" and queued.target[1] == 0)
+        )
+        discarded = None if preserve else self._queue[kind].pop(request.key, None)
+        if not preserve:
+            self._pending[kind].pop(request.key, None)
+        detail = self.details[f"{kind}:{request.key}"]
+        detail["discarded_target"] = self._serializable(kind, discarded.target) if discarded else None
+        _LOGGER.warning(
+            "SmartTub %s command not confirmed: %s (%s); device=%s "
+            "target=%s actual=%s write_seconds=%s confirmation_seconds=%s "
+            "readback_error=%s discarded_target=%s stages=%s full_status=%s full_status_error=%s",
+            kind, outcome, error or "no matching readback", request.key,
+            detail["requested"], detail["actual"], detail["write_seconds"],
+            detail["confirmation_seconds"], detail["readback_error"], detail["discarded_target"],
+            detail.get("stages"), detail.get("full_status_actual"), detail.get("full_status_error"),
+        )
+
+    def _finish_request(self, kind, request, began, outcome, error):
+        self._active[kind].pop(request.key, None)
+        if outcome in FAILURES:
+            self._handle_failure(kind, request, outcome, error)
+        self._record_execution(kind, request, began, outcome, error)
+        if (
+            kind == "config" and request.key == CONFIG_TEMPERATURE
+            and outcome in FAILURES and self._temperature_failure is not None
+        ):
+            try:
+                self._temperature_failure(deepcopy(self.history[-1]))
+            except Exception as err:
+                _LOGGER.warning(
+                    "SmartTub temperature failure notification could not be created: %s",
+                    self._error_label(err),
+                )
+        if error:
+            _LOGGER.debug(
+                "SmartTub %s command result: %s (%s), device=%s",
+                kind, outcome, error, request.key,
+            )
+        if self._pending[kind].get(request.key) is request:
+            self._pending[kind].pop(request.key)
+        if request.key not in self._pending[kind]:
+            self.results[f"{kind}:{request.key}"] = outcome
+        self._revision[kind] += 1
+        self._notify()
+
+    async def _refresh_after_config(self):
+        try:
+            await self._refresh()
+        except Exception as err:
+            _LOGGER.debug("SmartTub thermostat refresh failed: %s", self._error_label(err))
+
     async def _run(self, kind):
         try:
             while self._queue[kind]:
@@ -521,51 +721,9 @@ class CommandManager:
                 except asyncio.CancelledError:
                     self._record_execution(kind, request, began, "cancelled", None)
                     raise
-                self._active[kind].pop(request.key, None)
-                if outcome in FAILURES:
-                    # Keep explicit newer thermostat requests (absolute writes)
-                    # and lighting OFF; both must reconcile before writing again.
-                    queued = self._queue[kind].get(request.key)
-                    preserve = queued is not None and (
-                        kind == "config" or (kind == "lights" and queued.target[1] == 0)
-                    )
-                    discarded = None if preserve else self._queue[kind].pop(request.key, None)
-                    if not preserve:
-                        self._pending[kind].pop(request.key, None)
-                    detail = self.details[f"{kind}:{request.key}"]
-                    detail["discarded_target"] = self._serializable(kind, discarded.target) if discarded else None
-                    _LOGGER.warning(
-                        "SmartTub %s command not confirmed: %s (%s); device=%s "
-                        "target=%s actual=%s write_seconds=%s confirmation_seconds=%s "
-                        "readback_error=%s discarded_target=%s stages=%s full_status=%s full_status_error=%s",
-                        kind, outcome, error or "no matching readback", request.key,
-                        detail["requested"], detail["actual"], detail["write_seconds"],
-                        detail["confirmation_seconds"], detail["readback_error"], detail["discarded_target"],
-                        detail.get("stages"), detail.get("full_status_actual"), detail.get("full_status_error"),
-                    )
-                self._record_execution(kind, request, began, outcome, error)
-                if (kind == "config" and request.key == CONFIG_TEMPERATURE
-                        and outcome in FAILURES and self._temperature_failure is not None):
-                    try:
-                        self._temperature_failure(deepcopy(self.history[-1]))
-                    except Exception as err:
-                        _LOGGER.warning("SmartTub temperature failure notification could not be created: %s",
-                                        self._error_label(err))
-                if error:
-                    _LOGGER.debug("SmartTub %s command result: %s (%s), device=%s",
-                                  kind, outcome, error, request.key)
-                if self._pending[kind].get(request.key) is request:
-                    self._pending[kind].pop(request.key)
-                if request.key not in self._pending[kind]:
-                    self.results[f"{kind}:{request.key}"] = outcome
-                self._revision[kind] += 1
-                self._notify()
+                self._finish_request(kind, request, began, outcome, error)
                 if kind == "config" and self._refresh is not None and not self._queue[kind]:
-                    # Refresh ordinary HA sensors even when confirmation failed.
-                    try:
-                        await self._refresh()
-                    except Exception as err:
-                        _LOGGER.debug("SmartTub thermostat refresh failed: %s", self._error_label(err))
+                    self._spawn(self._refresh_after_config(), "smarttub_thermostat_refresh")
         finally:
             # Config-entry background tasks are cancelled on unload.
             self._queue[kind].clear()

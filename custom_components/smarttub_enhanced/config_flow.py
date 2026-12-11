@@ -13,7 +13,7 @@ from homeassistant.config_entries import (
 from homeassistant.core import callback
 from homeassistant.const import CONF_EMAIL, CONF_PASSWORD
 
-from .const import ATTR_LIGHTS, DOMAIN
+from .const import DOMAIN
 from .migration import LEGACY_ENTRY_ID, matching_legacy_entries
 from .light_profiles import OPTION_PROFILES
 from .command_manager import OPTION_DEBOUNCE, OPTION_CONFIRM, DEBOUNCE_SECONDS, CONFIRM_SECONDS
@@ -155,6 +155,13 @@ MODE_DESCRIPTIONS = {
 class SmartTubLightOptionsFlow(OptionsFlowWithReload):
     """Commission all or selected lights on one discovered spa."""
 
+    @staticmethod
+    def _reload_blocked(controller: SmartTubController) -> bool:
+        return any(
+            manager.pending_count or manager.commissioning is not None or manager.unresolved_commands
+            for manager in controller.commands.values()
+        )
+
     async def async_step_init(self, user_input=None) -> ConfigFlowResult:
         return self.async_show_menu(
             step_id="init", menu_options=["lighting", "command_settings", "advanced_diagnostics", "energy_thermal"]
@@ -164,9 +171,7 @@ class SmartTubLightOptionsFlow(OptionsFlowWithReload):
         controller = getattr(self.config_entry, "runtime_data", None)
         if controller is None or not controller.coordinator.data:
             return self.async_abort(reason="not_loaded")
-        if any(manager.pending_count or manager.commissioning is not None or
-               any(manager._uncertain.values())
-               for manager in controller.commands.values()):
+        if self._reload_blocked(controller):
             return self.async_abort(reason="command_settings_busy")
         options = self.config_entry.options
         if user_input is not None:
@@ -192,9 +197,7 @@ class SmartTubLightOptionsFlow(OptionsFlowWithReload):
         controller = getattr(self.config_entry, "runtime_data", None)
         if controller is None or not controller.coordinator.data:
             return self.async_abort(reason="not_loaded")
-        if any(manager.pending_count or manager.commissioning is not None or
-               any(manager._uncertain.values())
-               for manager in controller.commands.values()):
+        if self._reload_blocked(controller):
             return self.async_abort(reason="command_settings_busy")
         if user_input is not None:
             return self.async_create_entry(title="", data={
@@ -220,9 +223,7 @@ class SmartTubLightOptionsFlow(OptionsFlowWithReload):
         controller = getattr(self.config_entry, "runtime_data", None)
         if controller is None or not controller.coordinator.data:
             return self.async_abort(reason="not_loaded")
-        if any(manager.pending_count or manager.commissioning is not None or
-               any(manager._uncertain.values())
-               for manager in controller.commands.values()):
+        if self._reload_blocked(controller):
             return self.async_abort(reason="command_settings_busy")
         if user_input is not None:
             return self.async_create_entry(title="", data={
