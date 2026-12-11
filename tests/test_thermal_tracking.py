@@ -87,7 +87,7 @@ class ThermalTests(unittest.TestCase):
         h = thermal.ThermalHistory()
         now = self.simulate(h, "OFF", 39, 26, hours=10,
                             sample_interval=4 * 3600, legacy_online=None, rate=0.1)
-        self.assertEqual(len(h.rates), 2)
+        self.assertEqual(len(h.rates), 1)
         self.assertAlmostEqual(h.rate("OFF", now), 0.1)
         self.assertEqual(h.values(now)["time_to_setpoint"], 0)
         self.assertIsNone(h.values(now)["estimated_ready_time"])
@@ -96,7 +96,7 @@ class ThermalTests(unittest.TestCase):
         h = thermal.ThermalHistory()
         now = self.start
         p = {"online": None, "heater": "ON", "setTemperature": 39,
-             "lastUpdated": (now - timedelta(hours=7)).isoformat(),
+             "lastUpdated": (now - timedelta(hours=49)).isoformat(),
              "water": {"temperature": 32, "temperatureLastUpdated": now.isoformat()}}
         h.observe(p, now)
         self.assertEqual(h.learning_status, "missing_or_stale_spa_status")
@@ -128,3 +128,79 @@ class ThermalTests(unittest.TestCase):
                    "water": {"temperature": 35, "temperatureLastUpdated": now.isoformat()}}, now)
         self.assertEqual(h.rates, before)
         self.assertEqual(h.diagnostics()["thermal_rejection_counts"]["operational_poll_failed"], 1)
+
+    def observe(self, h, seconds, temp, sample_seconds, mode, status_seconds=None):
+        now = self.start + timedelta(seconds=seconds)
+        at = self.start + timedelta(seconds=sample_seconds)
+        status = self.start + timedelta(seconds=seconds if status_seconds is None else status_seconds)
+        h.observe({"online": None, "heater": mode, "setTemperature": 39,
+                   "lastUpdated": status.isoformat(),
+                   "water": {"temperature": temp, "temperatureLastUpdated": at.isoformat()}}, now)
+        return now
+
+    def test_summer_cooling_one_half_degree_over_twelve_hours(self):
+        h = thermal.ThermalHistory()
+        for seconds in range(0, 12 * 3600 + 1, 30):
+            final = seconds == 12 * 3600
+            now = self.observe(h, seconds, 38.5 if final else 39,
+                               seconds if final else 0, "OFF", 0 if not final else seconds)
+        self.assertEqual(len(h.rates), 1)
+        self.assertAlmostEqual(h.rate("OFF", now), 0.5 / 12)
+        self.assertTrue(h.diagnostics()["cooling_rate_provisional"])
+
+    def test_heating_cycle_ends_on_final_temperature_poll(self):
+        h = thermal.ThermalHistory()
+        for seconds in range(0, 3601, 30):
+            temp, at = (37.5, 0) if seconds < 1800 else (38.0, 1800) if seconds < 3600 else (39.0, 3600)
+            now = self.observe(h, seconds, temp, at, "ON" if 300 <= seconds < 3600 else "OFF")
+        self.assertEqual(len(h.rates), 2)
+        self.assertAlmostEqual(h.rate("ON", now), 1.5)
+        self.assertEqual(h.mode, "OFF")
+        self.assertEqual(h.values(now)["time_to_setpoint"], 0)
+
+    def test_passive_warming_excluded_from_heating(self):
+        h = thermal.ThermalHistory()
+        for seconds in range(0, 3601, 30):
+            now = self.observe(h, seconds, 37.5 if seconds < 3600 else 38,
+                               0 if seconds < 3600 else 3600, "OFF")
+        self.assertIsNone(h.rate("ON", now))
+        self.assertEqual(h.rejection_counts["warming_without_sufficient_heater_evidence"], 1)
+
+    def test_cooling_with_significant_intervening_heat_is_excluded(self):
+        h = thermal.ThermalHistory()
+        for seconds in range(0, 7201, 30):
+            now = self.observe(h, seconds, 39 if seconds < 7200 else 38.5,
+                               0 if seconds < 7200 else 7200,
+                               "ON" if 1800 <= seconds < 3600 else "OFF")
+        self.assertIsNone(h.rate("OFF", now))
+        self.assertEqual(h.rejection_counts["cooling_with_intervening_heating"], 1)
+
+    def test_unchanged_distinct_samples_keep_reference(self):
+        h = thermal.ThermalHistory()
+        for seconds in range(0, 3601, 30):
+            at = seconds // 900 * 900
+            now = self.observe(h, seconds, 39 if seconds < 3600 else 38.5, at, "OFF")
+        self.assertEqual(len(h.rates), 1)
+        self.assertAlmostEqual(h.rate("OFF", now), 0.5)
+
+    def test_delayed_sample_not_attributed_to_new_heater_state(self):
+        h = thermal.ThermalHistory()
+        for seconds in range(0, 3631, 30):
+            now = self.observe(h, seconds, 38 if seconds < 3630 else 38.5,
+                               0 if seconds < 3630 else 3600, "ON" if seconds == 3630 else "OFF")
+        self.assertIsNone(h.rate("ON", now))
+        self.assertEqual(h.last_interval["observed_heater_on_seconds"], 0)
+
+    def test_unknown_heater_allows_net_cooling_not_heating_eta(self):
+        h = thermal.ThermalHistory()
+        now = self.simulate(h, mode=None, initial=39, target=40, rate=2)
+        self.assertAlmostEqual(h.rate("OFF", now), 2)
+        self.assertIsNone(h.values(now)["time_to_setpoint"])
+
+    def test_old_temperature_does_not_produce_live_eta(self):
+        h = thermal.ThermalHistory()
+        now = self.simulate(h)
+        for seconds in range(3630, 4 * 3600 + 1, 30):
+            now = self.observe(h, seconds, 32, 3600, "ON")
+        self.assertIsNotNone(h.rate("ON", now))
+        self.assertIsNone(h.values(now)["time_to_setpoint"])

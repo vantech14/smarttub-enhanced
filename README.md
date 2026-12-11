@@ -134,7 +134,7 @@ Enable **Energy and temperature performance → Learn heating and cooling perfor
 - A rolling 14-day learning history persisted locally across restarts.
 - Estimated minutes to setpoint and expected ready time when the heater is active and the history is sufficient.
 
-The configured target is the same one shown by the climate entity. Lowering it to avoid heating does not distort the historical heating rate. Rates remain unknown until enough valid temperature changes are observed; the estimate is not a promise that heating will continue uninterrupted. Learning starts when enabled rather than importing existing recorder history.
+The configured target is the same one shown by the climate entity. Lowering it to avoid heating does not distort the historical heating rate. A provisional rate appears after one credible temperature-change interval, including slow cooling over many hours; the estimate is not a promise that heating will continue uninterrupted. Learning starts when enabled rather than importing existing recorder history.
 
 ### Understand energy use
 
