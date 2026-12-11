@@ -1,6 +1,6 @@
 # SmartTub Enhanced
 
-<img src="docs/assets/smarttub-enhanced-logo.png" alt="SmartTub Enhanced logo" width="160">
+<img src="custom_components/smarttub_enhanced/brand/icon.png" alt="SmartTub Enhanced logo" width="160">
 
 [![Buy me a coffee](https://img.shields.io/badge/Buy%20me%20a%20coffee-FFDD00?style=for-the-badge&logo=buymeacoffee&logoColor=black)](https://buymeacoffee.com/vantech14)
 

@@ -67,4 +67,6 @@ Licences: Home Assistant Apache 2.0 (root LICENSE and upstream/home-assistant/LI
 
 ## Integration brand image
 
-The local `brand/icon.png` is the existing SmartTub identification image from [Home Assistant Brands](https://github.com/home-assistant/brands/blob/master/core_integrations/smarttub/icon.png) (Git blob `b6188ad1c8c06fdfeea5f967f37db3c2c14229c9`). Product names and trademarks belong to their respective owners. The image is used solely to identify compatible equipment and does not imply endorsement or affiliation.
+The README and Home Assistant integration use the original SmartTub Enhanced logo from `custom_components/smarttub_enhanced/brand/icon.png`.
+
+Earlier builds used the SmartTub identification image from [Home Assistant Brands](https://github.com/home-assistant/brands/blob/master/core_integrations/smarttub/icon.png) (Git blob `b6188ad1c8c06fdfeea5f967f37db3c2c14229c9`). Product names and trademarks belong to their respective owners.
