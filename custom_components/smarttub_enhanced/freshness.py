@@ -1,7 +1,7 @@
 """Conservative, session-local evidence from operational fullStatus responses."""
 
 from collections import deque
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from .thermal_tracking import stamp
 
@@ -59,12 +59,12 @@ class Freshness:
 
     def unavailable(self):
         self.unchanged = 0
-        self._classify(datetime.now(timezone.utc), "unknown", "operational_request_failed")
+        self._classify(datetime.now(UTC), "unknown", "operational_request_failed")
 
     def observe(self, properties, now: datetime, command_failure_at=None):
         """Assess one successful response. Never count optimistic UI updates."""
         self.cloud_at = now
-        previous = self.status_at
+        previous = None if self.reason == "operational_request_failed" else self.status_at
         status = stamp(properties.get("lastUpdated"))
         self.status_at = status if status and status <= now else None
         water = properties.get("water")
@@ -144,7 +144,7 @@ class Freshness:
     def diagnostics(self):
         return {
             **self.attributes(),
-            "current_age_seconds": self.age(datetime.now(timezone.utc)),
+            "current_age_seconds": self.age(datetime.now(UTC)),
             "online_updated": _iso(self.online_at),
             "signal_updated": _iso(self.signal_at),
             "latest_field_update": _iso(self.latest_field_at),

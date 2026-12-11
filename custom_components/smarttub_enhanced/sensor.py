@@ -1,6 +1,6 @@
 """Platform for sensor integration."""
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from enum import Enum
 from typing import Any, override
 
@@ -120,7 +120,7 @@ class SmartTubStatusTime(SmartTubEntity, SensorEntity):
     @property
     def native_value(self):
         if self.translation_key == "spa_status_age":
-            return self.freshness.age(datetime.now(timezone.utc))
+            return self.freshness.age(datetime.now(UTC))
         return self.freshness.status_at
 
 
@@ -215,7 +215,7 @@ class SmartTubEnergySensor(SmartTubEntity, SensorEntity):
     def native_value(self):
         if self.coordinator.data_or_none is None:
             return None
-        return self.monitor.values(datetime.now(timezone.utc).date()).get(self._key)
+        return self.monitor.values(datetime.now(UTC).date()).get(self._key)
 
     @property
     def extra_state_attributes(self):
@@ -275,7 +275,7 @@ class SmartTubThermalSensor(SmartTubEntity, SensorEntity):
 
     @property
     def native_value(self):
-        return self.monitor.history.values(datetime.now(timezone.utc)).get(self._key)
+        return self.monitor.history.values(datetime.now(UTC)).get(self._key)
 
     @property
     def extra_state_attributes(self):

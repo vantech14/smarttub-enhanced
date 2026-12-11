@@ -30,8 +30,8 @@ class ThermalMonitor:
             if self.storage_ok:
                 self.store.async_delay_save(self.history.export, 5)
 
-    def disconnect(self):
-        self.history.disconnect()
+    def disconnect(self, reason="operational_poll_failed"):
+        self.history.disconnect(reason)
 
     async def flush(self):
         if self.dirty and self.storage_ok:

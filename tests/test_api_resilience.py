@@ -1,12 +1,17 @@
 """HTTP response handling with a simulated session and no SmartTub requests."""
 
+import json
 from datetime import UTC, datetime, timedelta
 from email.utils import format_datetime
-import json
 from unittest import IsolatedAsyncioTestCase
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from custom_components.smarttub_enhanced.api import APIError, LoginFailed, SmartTub, retry_delay
+from custom_components.smarttub_enhanced.api import (
+    APIError,
+    LoginFailed,
+    SmartTub,
+    retry_delay,
+)
 from custom_components.smarttub_enhanced.telemetry import ApiTelemetry
 
 

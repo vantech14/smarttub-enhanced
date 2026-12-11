@@ -4,7 +4,7 @@ from datetime import UTC, datetime, timedelta
 from unittest import TestCase
 
 from custom_components.smarttub_enhanced.api import SpaStateFull
-from custom_components.smarttub_enhanced.freshness import Freshness, STALE_SECONDS
+from custom_components.smarttub_enhanced.freshness import STALE_SECONDS, Freshness
 
 
 class FreshnessTests(TestCase):
@@ -62,6 +62,16 @@ class FreshnessTests(TestCase):
             [t["to"] for t in self.health.transitions],
             ["suspected_stale", "unknown", "suspected_stale", "fresh"],
         )
+
+    def test_outage_breaks_unchanged_count_without_erasing_timestamp(self):
+        self.health.observe(self.snapshot, self.now)
+        self.health.unavailable()
+        self.assertEqual(self.health.status_at, self.old)
+        self.health.observe(self.snapshot, self.now + timedelta(minutes=2), self.now)
+        self.assertEqual(self.health.unchanged, 0)
+        self.assertIsNone(self.health.stale)
+        self.health.observe(self.snapshot, self.now + timedelta(minutes=3), self.now)
+        self.assertTrue(self.health.stale)
 
     def test_older_unconfirmed_write_does_not_trigger(self):
         for i in range(2):

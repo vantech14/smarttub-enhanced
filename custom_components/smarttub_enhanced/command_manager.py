@@ -4,7 +4,7 @@ import asyncio
 from collections import deque
 from copy import deepcopy
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 import logging
 import math
 from time import monotonic
@@ -659,7 +659,7 @@ class CommandManager:
     def _record_execution(self, kind, request, began, outcome, error):
         detail = deepcopy(self.details.get(f"{kind}:{request.key}", {}))
         self.history.append({
-            "completed_at": datetime.now(timezone.utc).isoformat(),
+            "completed_at": datetime.now(UTC).isoformat(),
             "kind": kind, "device": str(request.key), "result": outcome,
             "error": error, "queue_seconds": round(began - request.submitted, 3),
             "execution_seconds": round(monotonic() - began, 3),
@@ -692,7 +692,7 @@ class CommandManager:
         if outcome in FAILURES:
             self._handle_failure(kind, request, outcome, error)
         if outcome in ("write_unconfirmed", "confirmation_timeout"):
-            self.last_unconfirmed_at = datetime.now(timezone.utc)
+            self.last_unconfirmed_at = datetime.now(UTC)
         self._record_execution(kind, request, began, outcome, error)
         if (
             kind == "config" and request.key == CONFIG_TEMPERATURE

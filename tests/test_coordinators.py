@@ -1,8 +1,8 @@
 """Exercise real HA scheduling, config-entry lifetimes and isolated spa reads."""
 
 import asyncio
-from datetime import UTC, datetime, timedelta
 import json
+from datetime import UTC, datetime, timedelta
 from tempfile import TemporaryDirectory
 from types import MappingProxyType, SimpleNamespace
 from unittest import IsolatedAsyncioTestCase
@@ -24,7 +24,12 @@ from custom_components.smarttub_enhanced import (
     sensor,
     switch,
 )
-from custom_components.smarttub_enhanced.api import APIError, LoginFailed, Spa, SpaStateFull
+from custom_components.smarttub_enhanced.api import (
+    APIError,
+    LoginFailed,
+    Spa,
+    SpaStateFull,
+)
 from custom_components.smarttub_enhanced.const import DOMAIN
 from custom_components.smarttub_enhanced.energy import ENERGY_POLL_INTERVAL_MINUTES
 from custom_components.smarttub_enhanced.energy_coordinator import MONTHLY_SECONDS
@@ -287,6 +292,7 @@ class Coordinators(IsolatedAsyncioTestCase):
         self.assertEqual(self.entity("Thermostat").native_target_temperature, 39)
         monitor.observe.assert_not_called()
         self.assertEqual(monitor.disconnect.call_count, 2)
+        monitor.disconnect.assert_called_with("repeated_older_snapshot")
         status.properties["lastUpdated"] = recent
         await self.op.async_refresh()
         self.assertFalse(self.entity("stale_response").is_on)

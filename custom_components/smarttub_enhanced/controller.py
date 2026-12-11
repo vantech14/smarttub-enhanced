@@ -213,7 +213,7 @@ class SmartTubController:
         if monitor:
             try:
                 if freshness.pause_learning:
-                    monitor.disconnect()
+                    monitor.disconnect(freshness.reason)
                 else:
                     monitor.observe(data[ATTR_STATUS])
             except Exception:
