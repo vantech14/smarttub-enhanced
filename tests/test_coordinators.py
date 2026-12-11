@@ -1,0 +1,358 @@
+"""Exercise real HA scheduling, config-entry lifetimes and isolated spa reads."""
+
+import asyncio
+from datetime import UTC, datetime, timedelta
+import json
+from tempfile import TemporaryDirectory
+from types import MappingProxyType, SimpleNamespace
+from unittest import IsolatedAsyncioTestCase
+from unittest.mock import AsyncMock, Mock, patch
+
+from homeassistant.config_entries import ConfigEntry, ConfigEntryState
+from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
+
+from custom_components import smarttub_enhanced as integration
+from custom_components.smarttub_enhanced import (
+    binary_sensor,
+    button,
+    climate,
+    controller,
+    diagnostics,
+    light,
+    select,
+    sensor,
+    switch,
+)
+from custom_components.smarttub_enhanced.api import APIError, LoginFailed, Spa, SpaStateFull
+from custom_components.smarttub_enhanced.const import DOMAIN
+from custom_components.smarttub_enhanced.energy import ENERGY_POLL_INTERVAL_MINUTES
+from custom_components.smarttub_enhanced.energy_coordinator import MONTHLY_SECONDS
+from custom_components.smarttub_enhanced.hardware_diagnostics import (
+    OPTION_HARDWARE,
+    OPTION_HARDWARE_INTERVAL,
+)
+
+
+def mock_spa(spa_id):
+    spa = Spa(None, None, id=spa_id, brand="Test", model="Spa")
+    status = SpaStateFull(
+        spa,
+        {
+            "lastUpdated": datetime.now(UTC).isoformat(),
+            "accountId": "private-account",
+            "url": "https://private",
+            "token": "private-token",
+            "water": {"temperature": 37, "serialNumber": "private-serial"},
+            "setTemperature": 38,
+            "heatMode": "AUTO",
+            "heater": "ON",
+            "pumps": [
+                {"id": i, "type": "JET", "speed": speed, "state": "OFF"}
+                for i, speed in enumerate(("ONE_SPEED", "TWO_SPEED"), 1)
+            ],
+            "lights": [
+                {
+                    "zone": 1,
+                    "intensity": 0,
+                    "mode": "OFF",
+                    "color": dict.fromkeys(("red", "green", "blue", "white"), 0),
+                }
+            ],
+        },
+    )
+    spa.get_status_full = AsyncMock(return_value=status)
+    spa.get_status = AsyncMock()
+    spa.get_pumps = AsyncMock(return_value=status.pumps)
+    spa.get_lights = AsyncMock(return_value=status.lights)
+    spa.get_reminders = AsyncMock(
+        return_value=[
+            SimpleNamespace(
+                id="filter",
+                name="Filter",
+                snoozed=False,
+                remaining_days=1,
+                reset=AsyncMock(),
+                snooze=AsyncMock(),
+            )
+        ]
+    )
+    spa.get_debug_status = AsyncMock(return_value={"uptime": {"system": 7200}})
+    spa.get_energy_usage = AsyncMock()
+    spa.request = AsyncMock()
+    return spa
+
+
+class Coordinators(IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        directory = self.enterContext(TemporaryDirectory())
+        self.hass = HomeAssistant(directory)
+        self.a, self.b = mock_spa("private-first"), mock_spa("private-second")
+        self.entry = ConfigEntry(
+            domain=DOMAIN,
+            version=1,
+            minor_version=1,
+            source="user",
+            title="Test",
+            data={"email": "private-email", "password": "private-password"},
+            options={"command_debounce_seconds": 0},
+            unique_id="private-account",
+            state=ConfigEntryState.SETUP_IN_PROGRESS,
+            discovery_keys=MappingProxyType({}),
+            subentries_data=[],
+        )
+        self.addAsyncCleanup(self.entry._async_process_on_unload, self.hass)
+        self.controller = controller.SmartTubController(self.hass)
+        self.entry.runtime_data = self.controller
+        self.controller.login = AsyncMock(
+            return_value=SimpleNamespace(
+                id="private-account", get_spas=AsyncMock(return_value=[self.a, self.b])
+            )
+        )
+        self.controller.async_register_devices = Mock()
+        self.enterContext(patch.object(controller, "matching_legacy_entries", return_value=[]))
+        self.enterContext(
+            patch.object(
+                sensor.er,
+                "async_get",
+                return_value=Mock(async_get_entity_id=Mock(return_value=None)),
+            )
+        )
+
+    async def setup_spas(self):
+        await self.controller.async_setup_entry(self.entry)
+        await asyncio.gather(*self.entry._background_tasks)
+        self.entities = {}
+
+        def add(entities):
+            for entity in entities:
+                self.assertNotIn(entity.unique_id, self.entities)
+                self.entities[entity.unique_id] = entity
+
+        for module in (button, binary_sensor, sensor, climate, light, switch, select):
+            await module.async_setup_entry(self.hass, self.entry, add)
+        self.op = self.controller.coordinators[self.a.id]
+        self.reminders = self.controller.reminder_coordinators[self.a.id]
+        self.hardware = self.controller.hardware_coordinators[self.a.id]
+
+    def entity(self, key):
+        return self.entities[f"{self.a.id}-{key}"]
+
+    async def test_nominal_schedule_and_ids(self):
+        await self.setup_spas()
+        self.assertEqual(self.op.update_interval, timedelta(seconds=60))
+        self.assertEqual(self.reminders.update_interval, timedelta(hours=6))
+        self.assertIsNone(self.hardware.update_interval)
+        self.assertEqual(ENERGY_POLL_INTERVAL_MINUTES, 60)
+        self.assertEqual(MONTHLY_SECONDS, 21600)
+        self.assertEqual(self.entity("Thermostat").native_target_temperature, 38)
+        self.assertFalse(self.entity("pump-1").is_on)
+        self.assertEqual(self.entity("pump-2").current_option, "Off")
+        self.assertFalse(self.entity("light-1").is_on)
+        self.assertEqual(self.entity("water_temperature").native_value, 37)
+        self.assertIsNotNone(self.entity("last_communication").native_value)
+        self.assertIsNotNone(self.entity("last_spa_status_update").native_value)
+        self.assertLess(self.entity("spa_status_age").native_value, 10)
+        self.assertFalse(self.entity("stale_response").is_on)
+        self.a.get_status_full.assert_awaited_once()
+        self.a.get_reminders.assert_awaited_once()
+        self.a.get_status.assert_not_awaited()
+        self.a.get_lights.assert_not_awaited()
+        self.a.get_pumps.assert_not_awaited()
+        self.a.get_debug_status.assert_not_awaited()
+
+    async def test_manual_isolation_and_recovery(self):
+        await self.setup_spas()
+        for key, request in (
+            ("refresh_advanced_diagnostics", self.a.get_debug_status),
+            ("refresh_maintenance_reminders", self.a.get_reminders),
+            ("refresh_spa_status", self.a.get_status_full),
+        ):
+            entity = self.entity(key)
+            count = request.await_count
+            request.side_effect = TimeoutError
+            with self.assertRaises(HomeAssistantError):
+                await entity.async_press()
+            self.assertTrue(entity.available)
+            if key != "refresh_spa_status":
+                self.assertTrue(self.op.last_update_success)
+            request.side_effect = None
+            await entity.async_press()
+            self.assertEqual(request.await_count, count + 2)
+        self.assertEqual(self.entity("module_uptime").native_value, 2)
+        self.assertIsNone(self.hardware.update_interval)
+        self.assertEqual(self.a.get_reminders.await_count, 3)
+        self.assertEqual(self.a.get_status_full.await_count, 3)
+        self.a.get_energy_usage.assert_not_awaited()
+        self.b.get_reminders.assert_awaited_once()
+        self.b.get_status_full.assert_awaited_once()
+        self.b.get_debug_status.assert_not_awaited()
+
+    async def test_startup_failure_then_discovery(self):
+        self.a.get_reminders.side_effect = TimeoutError
+        self.a.get_status_full.side_effect = APIError("fail", status=502)
+        await self.setup_spas()
+        self.assertNotIn(f"{self.a.id}-pump-1", self.entities)
+        self.assertIn(f"{self.b.id}-pump-1", self.entities)
+        self.assertFalse(self.entity("api_connected").is_on)
+        self.assertIsNone(self.entity("stale_response").is_on)
+        self.a.get_status_full.side_effect = None
+        await self.entity("refresh_spa_status").async_press()
+        self.assertTrue(self.entity("pump-1").available)
+        self.a.get_reminders.side_effect = None
+        await self.entity("refresh_maintenance_reminders").async_press()
+        self.assertTrue(self.entity("reminder-filter").available)
+        await self.reminders.async_refresh()
+        await self.op.async_refresh()
+
+    async def test_reminder_actions(self):
+        await self.setup_spas()
+        reminder = self.entity("reminder-filter")
+        await reminder.async_reset(7)
+        reminder.reminder.reset.assert_awaited_once_with(7)
+        self.assertEqual(self.a.get_reminders.await_count, 2)
+        # HA's request debouncer batches follow-up actions.
+        self.reminders._debounced_refresh.async_cancel()
+        await reminder.async_snooze(2)
+        reminder.reminder.snooze.assert_awaited_once_with(2)
+        self.assertEqual(self.a.get_reminders.await_count, 3)
+        self.a.get_status_full.assert_awaited_once()
+        self.b.get_reminders.assert_awaited_once()
+
+    async def test_overlap_joins_existing_read(self):
+        await self.setup_spas()
+        release = asyncio.Event()
+        started = asyncio.Event()
+
+        async def wait_for_reply():
+            started.set()
+            await release.wait()
+            return self.a.get_status_full.return_value
+
+        self.a.get_status_full.side_effect = wait_for_reply
+        press = self.entity("refresh_spa_status").async_press
+        scheduled = asyncio.create_task(self.op.async_refresh())
+        await asyncio.wait_for(started.wait(), 1)
+        first, second = asyncio.create_task(press()), asyncio.create_task(press())
+        await asyncio.sleep(0)
+        self.assertFalse(first.done())
+        release.set()
+        await asyncio.gather(first, second, scheduled)
+        await press()
+        self.assertEqual(self.a.get_status_full.await_count, 2)
+
+    async def test_backoff_native_schedule_and_recovery(self):
+        await self.setup_spas()
+        updates = Mock()
+        self.entry.async_on_unload(self.op.async_add_listener(updates))
+        self.a.get_status_full.side_effect = APIError("gateway", status=504)
+        self.op._success_at -= 60
+        for i, interval in enumerate((60, 120, 240, 300, 300), 1):
+            await self.op.async_refresh()
+            self.assertEqual(self.op.update_interval.total_seconds(), interval)
+            self.assertEqual(self.op.failures, i)
+            self.assertEqual(updates.call_count, i)
+            self.assertEqual(self.entity("pump-1").available, i == 1)
+            self.assertFalse(self.entity("api_connected").is_on)
+            self.assertIsNone(self.entity("stale_response").is_on)
+            self.assertEqual(
+                self.controller.coordinators[self.b.id].update_interval.total_seconds(), 60
+            )
+            self.assertTrue(self.entities[f"{self.b.id}-pump-1"].available)
+            self.assertIn("504", self.controller.communication[self.a.id].last_error)
+        self.a.get_status_full.side_effect = None
+        await self.entity("refresh_spa_status").async_press()
+        self.assertEqual(self.op.failures, 0)
+        self.assertTrue(self.entity("pump-1").available)
+        self.assertEqual(self.op.update_interval.total_seconds(), 60)
+        self.assertTrue(self.entity("api_connected").is_on)
+
+    async def test_cached_success_preserves_targeted_state_and_pauses_learning(self):
+        await self.setup_spas()
+        monitor = self.controller.thermal_monitors[self.a.id] = Mock()
+        manager = self.controller.commands[self.a.id]
+        manager.confirmed["pumps"][1] = SimpleNamespace(
+            speed="ONE_SPEED", type=SimpleNamespace(name="JET"), state=SimpleNamespace(name="HIGH")
+        )
+        manager.confirmed["config"]["setTemperature"] = 39
+        status = self.a.get_status_full.return_value
+        recent = status.properties["lastUpdated"]
+        status.properties["lastUpdated"] = (datetime.now(UTC) - timedelta(hours=2)).isoformat()
+        await self.op.async_refresh()
+        await self.op.async_refresh()
+        self.assertTrue(self.entity("api_connected").is_on)
+        self.assertTrue(self.entity("stale_response").is_on)
+        self.assertTrue(self.entity("pump-1").is_on)
+        self.assertTrue(self.entity("pump-1").available)
+        self.assertEqual(self.entity("Thermostat").native_target_temperature, 39)
+        monitor.observe.assert_not_called()
+        self.assertEqual(monitor.disconnect.call_count, 2)
+        status.properties["lastUpdated"] = recent
+        await self.op.async_refresh()
+        self.assertFalse(self.entity("stale_response").is_on)
+        self.assertFalse(self.entity("pump-1").is_on)
+        monitor.observe.assert_called_once_with(status)
+        self.a.get_pumps.assert_not_awaited()
+        self.a.get_lights.assert_not_awaited()
+
+    async def test_elapsed_age_expires_cache_on_first_failure(self):
+        await self.setup_spas()
+        self.op._success_at -= 181
+        self.a.get_status_full.side_effect = TimeoutError
+        await self.op.async_refresh()
+        self.assertFalse(self.entity("pump-1").available)
+        self.assertTrue(self.entity("last_communication").available)
+
+    async def test_retry_after_and_auth(self):
+        await self.setup_spas()
+        self.a.get_status_full.side_effect = APIError("rate", status=429, retry_after=600)
+        await self.op.async_refresh()
+        self.assertGreaterEqual(self.op.update_interval.total_seconds(), 600)
+        with self.assertRaises(HomeAssistantError):
+            await self.entity("refresh_spa_status").async_press()
+        await self.op.async_request_refresh()
+        self.assertEqual(self.a.get_status_full.await_count, 2)
+        self.a.get_status_full.side_effect = LoginFailed("auth")
+        with patch.object(ConfigEntry, "async_start_reauth_if_available") as reauth:
+            await self.op.async_refresh()
+            reauth.assert_called_once_with(self.hass)
+        self.assertIsInstance(self.op.last_exception, ConfigEntryAuthFailed)
+        self.assertFalse(self.entity("pump-1").available)
+        self.assertEqual(self.op.failures, 1)
+
+    async def test_redacted_diagnostics(self):
+        await self.setup_spas()
+        await self.entity("refresh_advanced_diagnostics").async_press()
+        report = await diagnostics.async_get_config_entry_diagnostics(self.hass, self.entry)
+        self.assertNotIn("private", json.dumps(report, default=str))
+        spa = report["spas"][0]
+        self.assertEqual(spa["freshness"]["freshness"], "fresh")
+        self.assertFalse(spa["automatic_hardware_monitoring"])
+        self.assertIsNotNone(spa["last_successful_maintenance_refresh"])
+        self.assertIsNotNone(spa["last_successful_hardware_refresh"])
+        self.a.get_status_full.assert_awaited_once()
+
+    async def test_entry_unload_cancels_confirmation(self):
+        await self.setup_spas()
+        manager = self.controller.commands[self.a.id]
+        manager.submit("pumps", 1, True)
+        await asyncio.sleep(0)
+        self.assertIn("pumps", manager.confirmation_delays)
+        await self.entry._async_process_on_unload(self.hass)
+        self.assertEqual(manager.confirmation_delays, {})
+        self.assertTrue(manager._tasks["pumps"].cancelled())
+        self.assertEqual(manager.pending_count, 0)
+        self.a.request.assert_awaited_once()
+        self.assertIsNone(self.op._unsub_refresh)
+
+    async def test_option_migration_preserves_other_settings(self):
+        entry = SimpleNamespace(
+            options={OPTION_HARDWARE: True, OPTION_HARDWARE_INTERVAL: 5, "light_profiles": {"v": 1}}
+        )
+        config = Mock(async_forward_entry_setups=AsyncMock())
+        hass = SimpleNamespace(config_entries=config)
+        with patch.object(controller.SmartTubController, "async_setup_entry", AsyncMock()):
+            await integration.async_setup_entry(hass, entry)
+        config.async_update_entry.assert_called_once_with(
+            entry, options={OPTION_HARDWARE: True, "light_profiles": {"v": 1}}
+        )

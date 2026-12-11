@@ -2,13 +2,31 @@
 
 [Back to README](../README.md)
 
-## Native entities
+## Refresh buttons
+
+Each button reads just the selected spa. Enable any hidden entities on its device page.
+
+- **Refresh spa status** updates operational readings and controls, including freshness.
+- **Refresh maintenance reminders** reads the reminders. Reset and snooze actions also refresh only reminders.
+- **Refresh advanced diagnostics** updates hardware uptime even when automatic monitoring is off. **Configure → Advanced diagnostics** enables fixed hourly polling. The previous interval setting is removed on upgrade. The enable setting is preserved.
+
+## Cloud communication and spa freshness
 
 API connectivity and last successful communication reflect the most recent operational fullStatus result, not continuous internet reachability or proof the physical spa is online. API response time and the vendor's own online flag are optional diagnostics.
 
+**Last spa status update** shows the spa status timestamp (`lastUpdated`). **Spa status age** is its age in seconds, calculated locally when entities update. **Water temperature last updated** can be much older, especially during idle periods. None of these timestamps, per-field changes (`fieldsLastUpdated`), network updates (`signal.updateAt`) or the vendor's `online` flag is a verified periodic heartbeat.
+
+**Stale response** is a diagnostic problem sensor. It reports the following states.
+
+- **On** means suspected cached data. The status timestamp is at least 60 minutes old and repeated, with supporting evidence from a timestamp moving backwards, an explicit offline report or an unconfirmed write within the past hour. Repeated reads of that suspect timestamp keep the warning active.
+- **Off** means a recent, consistent status timestamp. Only a sufficiently fresh report clears the warning.
+- **Unknown** covers outages, missing or invalid timestamps, conflicting recent field data and old reports that could reflect normal inactivity. Evidence starts again on reload.
+
+The one-hour threshold is provisional. A quiet spa may go hours without a change. Neither a warning nor a successful API reply establishes physical connectivity. For notifications, trigger on a change to **On** and treat **Unknown** separately from recovery. Check the spa before retrying a command. The warning itself never sends a command or takes controls offline.
+
 Cellular signal strength and quality (percent), operator, country and signal update timestamp use the normal status response. Wi-Fi name and signal strength are provisioned but may remain unknown because the Wi-Fi response schema has not been validated. No inferred connection technology or active bearer is reported.
 
-Optional module, network and tub-controller uptime sensors use the independent debugStatus endpoint. Uptime is displayed in hours with days/hours/minutes and raw-second attributes. Enable the relevant entities on the device page, then use **Configure → Advanced diagnostics** for optional automatic polling or enable the Refresh advanced diagnostics button for manual refresh.
+Optional module, network and tub-controller uptime sensors use the independent debugStatus endpoint. Uptime is displayed in hours with days/hours/minutes and raw-second attributes.
 
 ## Download diagnostics
 
@@ -16,9 +34,9 @@ Go to Settings → Devices & services → SmartTub Enhanced → menu → Downloa
 
 The diagnostic download includes account-session API request statistics: request counts, successful/failed/interrupted requests, success percentage, average and maximum duration, and known endpoint/outcome labels. The rolling minute buckets cover up to the preceding 24 hours in the current session. Interrupted operations are excluded from the success-rate denominator; HTTP success is not physical confirmation.
 
-Each spa also includes operational communication information, recent command history (up to 100 executions), stage details, last results and commissioned lighting profiles. These statistics and command history reset on reload/restart.
+Each spa includes operational failures, effective polling interval, freshness evidence and up to 20 classification transitions, last successful maintenance and hardware reads, active confirmation delays, recent command history (up to 100 executions), stage details, last results and commissioned lighting profiles. These statistics and command history reset on reload/restart.
 
-Common sensitive keys are redacted, but unknown vendor fields can still contain identifying data. Review downloaded diagnostics and logs carefully before sharing. Never publish account IDs, spa IDs/serial numbers, credentials, tokens, network identifiers or personal information.
+Downloads omit account configuration and include only selected status fields. Review downloaded diagnostics and logs carefully before sharing. Never publish account IDs, spa IDs/serial numbers, credentials, tokens, network identifiers or personal information.
 
 ## Common issues
 

@@ -98,7 +98,7 @@ class ApiTelemetry:
                 self.last_authentication = timestamp
         elif outcome != "interrupted":
             self.last_failure = {"at": timestamp, "endpoint": endpoint, "outcome": outcome}
-            if endpoint == "POST authentication":
+            if endpoint == "POST authentication" or status in (401, 403):
                 self.authentication_failures += 1
 
     def snapshot(self):
@@ -129,6 +129,7 @@ class SpaCommunication:
         self.last_attempt = None
         self.last_duration_ms = None
         self.last_error = None
+        self.last_failure = None
         self.consecutive_failures = 0
 
     def record(self, began, error=None):
@@ -140,6 +141,7 @@ class SpaCommunication:
             self.last_success = self.last_attempt
             self.consecutive_failures = 0
         else:
+            self.last_failure = {"at": self.last_attempt.isoformat(), "error": error}
             self.consecutive_failures += 1
 
     def snapshot(self):
@@ -148,4 +150,5 @@ class SpaCommunication:
                 "last_attempt": self.last_attempt.isoformat() if self.last_attempt else None,
                 "last_duration_ms": self.last_duration_ms,
                 "last_error": self.last_error,
+                "last_failure": self.last_failure,
                 "consecutive_failures": self.consecutive_failures}

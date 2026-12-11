@@ -27,14 +27,14 @@ async def async_setup_entry(
 
     controller = entry.runtime_data
 
-    entities = [
-        SmartTubPump(controller.coordinator, pump, controller.commands[spa.id])
-        for spa in controller.spas
-        for pump in controller.coordinator.data[spa.id][ATTR_PUMPS].values()
-        if pump_kind(pump) == "switch"
-    ]
+    def discover(spa, coordinator):
+        return [
+            SmartTubPump(coordinator, pump, controller.commands[spa.id])
+            for pump in coordinator.data[ATTR_PUMPS].values()
+            if pump_kind(pump) == "switch"
+        ]
 
-    async_add_entities(entities)
+    controller.async_discover(async_add_entities, discover)
 
 
 class SmartTubPump(SmartTubEntity, SwitchEntity):

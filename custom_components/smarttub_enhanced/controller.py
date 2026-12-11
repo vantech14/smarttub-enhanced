@@ -2,6 +2,7 @@
 
 import asyncio
 from datetime import timedelta
+from functools import partial
 import logging
 from time import monotonic
 from typing import Any
@@ -17,7 +18,7 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
-from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+from homeassistant.helpers.update_coordinator import UpdateFailed
 
 from .command_manager import CommandManager, OPTION_DEBOUNCE, OPTION_CONFIRM, DEBOUNCE_SECONDS, CONFIRM_SECONDS
 from .const import (
@@ -31,11 +32,12 @@ from .const import (
     ERROR_DETAILS_INTERVAL,
     ERROR_DETAILS_RETRY_INTERVAL,
     ERROR_DETAILS_TIMEOUT,
-    MAX_STALE_POLLS,
     POLLING_TIMEOUT,
     REMINDER_SCAN_INTERVAL,
     SCAN_INTERVAL,
 )
+from .coordinator import OperationalCoordinator, SpaCoordinator
+from .freshness import Freshness
 from .helpers import get_spa_name
 from .hardware_diagnostics import make_hardware_coordinator
 from .energy import OPTION_ENERGY
@@ -54,8 +56,6 @@ type SmartTubConfigEntry = ConfigEntry[SmartTubController]
 class SmartTubController:
     """Interface between Home Assistant and the SmartTub API."""
 
-    coordinator: DataUpdateCoordinator[dict[str, Any]]
-    reminder_coordinator: DataUpdateCoordinator[dict[str, Any]]
     spas: list[Spa]
     _account: Account
 
@@ -64,8 +64,9 @@ class SmartTubController:
         self._hass = hass
         self.api_telemetry = ApiTelemetry()
         self.communication: dict[str, SpaCommunication] = {}
-        self._failed_polls: dict[str, int] = {}
-        self._last_data: dict[str, dict[str, Any]] = {}
+        self.coordinators: dict[str, OperationalCoordinator] = {}
+        self.reminder_coordinators: dict[str, SpaCoordinator] = {}
+        self.freshness: dict[str, Freshness] = {}
         self.commands: dict[str, CommandManager] = {}
         self._error_details: dict[str, tuple[int, list[SpaError], float]] = {}
         self.thermal_monitors = {}
@@ -82,42 +83,42 @@ class SmartTubController:
             self._account = await self.login(
                 entry.data[CONF_EMAIL], entry.data[CONF_PASSWORD]
             )
+            if any(old.disabled_by is None for old in matching_legacy_entries(self._hass, self._account.id)):
+                raise ConfigEntryNotReady("Disable the previous SmartTub integration for this account")
+            self.spas = await self._account.get_spas()
         except LoginFailed as ex:
-            # credentials were changed or invalidated, we need new ones
             raise ConfigEntryAuthFailed from ex
-        except (
-            TimeoutError,
-            client_exceptions.ClientOSError,
-            client_exceptions.ServerDisconnectedError,
-            client_exceptions.ContentTypeError,
-        ) as err:
-            raise ConfigEntryNotReady from err
+        except (APIError, TimeoutError, client_exceptions.ClientError) as err:
+            raise ConfigEntryNotReady(
+                "SmartTub is unavailable", retry_after=getattr(err, "retry_after", None)
+            ) from err
 
-        if any(old.disabled_by is None for old in matching_legacy_entries(self._hass, self._account.id)):
-            raise ConfigEntryNotReady("Disable the previous SmartTub integration for this account")
-        self.spas = await self._account.get_spas()
         await async_import_history(self._hass, entry, self.spas, self._account.id)
         self.communication = {spa.id: SpaCommunication() for spa in self.spas}
 
-        self.coordinator = DataUpdateCoordinator(
-            self._hass,
-            _LOGGER,
-            name=DOMAIN,
-            config_entry=entry,
-            update_method=self.async_update_data,
-            update_interval=timedelta(seconds=SCAN_INTERVAL),
-        )
+        self.freshness = {spa.id: Freshness() for spa in self.spas}
+        for spa in self.spas:
+            self.coordinators[spa.id] = OperationalCoordinator(
+                self._hass, _LOGGER, name=DOMAIN, config_entry=entry,
+                update_method=partial(self._async_update_spa, spa),
+                update_interval=timedelta(seconds=SCAN_INTERVAL),
+            )
+            self.reminder_coordinators[spa.id] = SpaCoordinator(
+                self._hass, _LOGGER, name=f"{DOMAIN}_reminders", config_entry=entry,
+                update_method=partial(self.async_update_reminders, spa),
+                update_interval=timedelta(seconds=REMINDER_SCAN_INTERVAL),
+            )
 
         self.commands = {
             spa.id: CommandManager(
                 spa,
-                self.coordinator.async_update_listeners,
+                self.coordinators[spa.id].async_update_listeners,
                 lambda coro, name: entry.async_create_background_task(
                     self._hass, coro, name, eager_start=False
                 ),
                 debounce=entry.options.get(OPTION_DEBOUNCE, DEBOUNCE_SECONDS),
                 confirmation=entry.options.get(OPTION_CONFIRM, CONFIRM_SECONDS),
-                refresh=self.coordinator.async_request_refresh,
+                refresh=self.coordinators[spa.id].async_request_refresh,
                 temperature_failure=lambda record, spa=spa: self._notify_temperature_failure(
                     entry.entry_id, spa, record
                 ),
@@ -127,19 +128,20 @@ class SmartTubController:
 
         entry.async_on_unload(self.async_stop_commissioning)
 
-        self.reminder_coordinator = DataUpdateCoordinator(
-            self._hass,
-            _LOGGER,
-            name=f"{DOMAIN}_reminders",
-            config_entry=entry,
-            update_method=self.async_update_reminders,
-            update_interval=timedelta(seconds=REMINDER_SCAN_INTERVAL),
+        # An unavailable spa must not hold back discovery for healthy spas.
+        results = await asyncio.gather(
+            *(coordinator.async_config_entry_first_refresh()
+              for coordinator in self.coordinators.values()),
+            return_exceptions=True,
         )
+        for result in results:
+            if isinstance(result, BaseException) and not isinstance(result, ConfigEntryNotReady):
+                raise result
 
-        # Both snapshots are required for initial entity discovery. Once setup
-        # completes, the coordinators refresh independently.
-        await self.coordinator.async_config_entry_first_refresh()
-        await self.reminder_coordinator.async_config_entry_first_refresh()
+        for reminders in self.reminder_coordinators.values():
+            entry.async_create_background_task(
+                self._hass, reminders.async_refresh(), "smarttub_reminders_initial", eager_start=False
+            )
 
         self.hardware_coordinators = {
             spa.id: make_hardware_coordinator(self._hass, entry, spa) for spa in self.spas
@@ -181,79 +183,52 @@ class SmartTubController:
             if manager.commissioning is not None:
                 await manager.commissioning.close(cleanup=True)
 
-    async def async_update_data(self) -> dict[str, Any]:
-        """Query the API and return the new state."""
-
-        results = await asyncio.gather(
-            *(self._async_update_spa(spa) for spa in self.spas),
-            return_exceptions=True,
-        )
-        data = {}
-        for spa, result in zip(self.spas, results, strict=True):
-            if isinstance(result, BaseException):
-                raise result
-            data[spa.id] = result
-        return data
+    @callback
+    def async_discover(self, add_entities, factory) -> None:
+        """Add each spa's entities once its first status is available."""
+        for spa in self.spas:
+            coordinator = self.coordinators[spa.id]
+            coordinator.async_when_ready(
+                lambda spa=spa, coordinator=coordinator: add_entities(factory(spa, coordinator))
+            )
 
     async def _async_update_spa(self, spa: Spa) -> dict[str, Any]:
-        """Query the state of one spa, keeping its last data over brief outages."""
+        """Fetch one spa. HA retains the previous data on UpdateFailed."""
+        monitor = self.thermal_monitors.get(spa.id)
+        freshness = self.freshness[spa.id]
         try:
-            async with asyncio.timeout(POLLING_TIMEOUT):
-                data = await self._get_spa_data(spa)
-        except LoginFailed as err:
-            if monitor := self.thermal_monitors.get(spa.id):
+            data = await self._get_spa_data(spa)
+        except (ConfigEntryAuthFailed, APIError, TimeoutError,
+                client_exceptions.ClientError, ValueError, KeyError, TypeError) as err:
+            if monitor:
                 monitor.disconnect()
-            raise ConfigEntryAuthFailed from err
-        except (APIError, TimeoutError, client_exceptions.ClientError) as err:
-            if monitor := self.thermal_monitors.get(spa.id):
-                monitor.disconnect()
-            failed_polls = self._failed_polls.get(spa.id, 0) + 1
-            self._failed_polls[spa.id] = failed_polls
-            previous = self._last_data.get(spa.id)
-            if previous is None or failed_polls > MAX_STALE_POLLS:
-                raise UpdateFailed("Could not refresh SmartTub operational data") from err
-            _LOGGER.debug(
-                "Poll for %s failed (%d in a row), keeping last data: %s",
-                get_spa_name(spa),
-                failed_polls,
-                error_label(err),
-            )
-            return previous
+            freshness.unavailable()
+            if isinstance(err, (LoginFailed, ConfigEntryAuthFailed)):
+                raise ConfigEntryAuthFailed from err
+            raise UpdateFailed(
+                f"SmartTub operational data unavailable: {error_label(err)}",
+                retry_after=getattr(err, "retry_after", None),
+            ) from err
 
-        self._failed_polls[spa.id] = 0
-        self._last_data[spa.id] = data
-        if monitor := self.thermal_monitors.get(spa.id):
+        if monitor:
             try:
-                monitor.observe(data[ATTR_STATUS])
+                if freshness.pause_learning:
+                    monitor.disconnect()
+                else:
+                    monitor.observe(data[ATTR_STATUS])
             except Exception:
                 monitor.disconnect()
                 _LOGGER.debug("SmartTub thermal observation skipped", exc_info=True)
         return data
 
-    async def async_update_reminders(self) -> dict[str, Any]:
-        """Refresh only maintenance reminders, independent of operational polling."""
-        async def get_reminders(spa: Spa) -> tuple[str, dict[str, Any]]:
+    async def async_update_reminders(self, spa: Spa) -> dict[str, Any]:
+        """A reminder outage must not prevent setup or change operational state."""
+        try:
             async with asyncio.timeout(POLLING_TIMEOUT):
                 reminders = await spa.get_reminders()
-            return spa.id, {ATTR_REMINDERS: {item.id: item for item in reminders}}
-
-        try:
-            # Wait for all bounded requests before propagating a failure.
-            results = await asyncio.gather(
-                *(get_reminders(spa) for spa in self.spas),
-                return_exceptions=True,
-            )
-            data = {}
-            for result in results:
-                if isinstance(result, BaseException):
-                    raise result
-                spa_id, reminders = result
-                data[spa_id] = reminders
-            return data
-        except LoginFailed as err:
-            raise ConfigEntryAuthFailed from err
-        except (APIError, TimeoutError, client_exceptions.ClientError) as err:
-            raise UpdateFailed("Could not refresh SmartTub reminders") from err
+            return {ATTR_REMINDERS: {item.id: item for item in reminders}}
+        except Exception as err:
+            raise UpdateFailed(f"SmartTub reminders unavailable: {error_label(err)}") from err
 
     async def _get_error_details(self, spa: Spa, code: int) -> list[SpaError]:
         """Cache fault metadata; the current status code remains authoritative."""
@@ -289,7 +264,9 @@ class SmartTubController:
         revision = manager.snapshot() if manager is not None else None
         began = monotonic()
         try:
-            full_status = await spa.get_status_full()
+            # Fault metadata and thermostat fallback have separate deadlines.
+            async with asyncio.timeout(POLLING_TIMEOUT):
+                full_status = await spa.get_status_full()
         except asyncio.CancelledError:
             self.communication[spa.id].record(began, "Interrupted or timed out")
             raise
@@ -298,10 +275,20 @@ class SmartTubController:
             raise
         else:
             self.communication[spa.id].record(began)
+        freshness = self.freshness[spa.id]
+        freshness.observe(
+            full_status.properties, self.communication[spa.id].last_success,
+            manager.last_unconfirmed_at if manager else None,
+        )
         errors = await self._get_error_details(spa, full_status.error_code or 0)
         pumps = {pump.id: pump for pump in full_status.pumps}
         lights = {light.zone: light for light in full_status.lights}
-        if manager is not None:
+        if manager is not None and freshness.suspect_snapshot:
+            # Do not resolve an ambiguous setting or replace newer targeted
+            # evidence with a known older or suspected cached snapshot.
+            pumps.update(manager.confirmed[ATTR_PUMPS])
+            lights.update(manager.confirmed[ATTR_LIGHTS])
+        elif manager is not None:
             await manager.async_observe_config(full_status, revision)
             pumps = manager.observe_full(ATTR_PUMPS, pumps, revision)
             lights = manager.observe_full(ATTR_LIGHTS, lights, revision)

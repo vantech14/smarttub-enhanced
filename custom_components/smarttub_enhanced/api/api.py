@@ -1,12 +1,15 @@
 import asyncio
 import base64
 import datetime
+from email.utils import parsedate_to_datetime
 from enum import Enum
+from math import ceil
 import json
 import logging
 from typing import List
 from time import monotonic
 
+from ..thermal_tracking import stamp
 from ..telemetry import endpoint_label, error_label
 
 import aiohttp
@@ -14,6 +17,22 @@ import dateutil.parser
 from inflection import underscore
 
 logger = logging.getLogger(__name__)
+
+
+def retry_delay(value, now):
+    """Parse Retry-After as delta seconds or an HTTP date."""
+    if not value:
+        return None
+    try:
+        if value.strip().isdigit():
+            seconds = int(value)
+        else:
+            seconds = ceil((parsedate_to_datetime(value) - now).total_seconds())
+        # Ignore invalid durations that cannot fit a coordinator interval.
+        datetime.timedelta(seconds=seconds + 1)
+        return max(0, seconds)
+    except (ValueError, TypeError, OverflowError):
+        return None
 
 
 class SmartTub:
@@ -25,6 +44,8 @@ class SmartTub:
     def __init__(self, session: aiohttp.ClientSession = None, telemetry=None):
         self._session = session or aiohttp.ClientSession()
         self.telemetry = telemetry
+        self._login_lock = asyncio.Lock()
+        self._retry_until = {}
         self._access_token: str | None = None
         self._refresh_token: str | None = None
         self._id_token: str | None = None
@@ -33,6 +54,27 @@ class SmartTub:
         # Store credentials for re-authentication (no refresh endpoint available)
         self._username: str | None = None
         self._password: str | None = None
+
+    def _check_retry(self, resource):
+        until, status = self._retry_until.get(resource, (0, None))
+        remaining = until - monotonic()
+        if remaining > 0:
+            raise APIError("SmartTub retry deferred", status=status, retry_after=ceil(remaining))
+        self._retry_until.pop(resource, None)
+
+    def _check_response(self, resource, response):
+        status = response.status
+        if status < 400:
+            return
+        if status in (401, 403) or (resource == "authentication" and status == 400):
+            raise LoginFailed("Authentication rejected", status=status)
+        delay = retry_delay(response.headers.get("Retry-After"), datetime.datetime.now(datetime.UTC))
+        if status == 429 and delay is None:
+            delay = 60
+        if delay:
+            until = max(monotonic() + delay, self._retry_until.get(resource, (0, None))[0])
+            self._retry_until[resource] = (until, status)
+        raise APIError("SmartTub request failed", status=status, retry_after=delay)
 
     async def login(self, username: str, password: str) -> None:
         """Authenticate to SmartTub.
@@ -48,6 +90,7 @@ class SmartTub:
         }
         body = {"username": username, "password": password}
 
+        self._check_retry("authentication")
         began = monotonic()
         status = None
         outcome = "interrupted"
@@ -56,20 +99,11 @@ class SmartTub:
                 self.AUTH_URL, json=body, headers=headers
             ) as response:
                 status = response.status
+                self._check_response("authentication", response)
+                if status != 201:
+                    raise APIError("Unexpected authentication response", status=status)
                 try:
                     data = await response.json()
-                except Exception:
-                    text = await response.text()
-                    raise LoginFailed(f"Login failed: {response.status} - {text}")
-    
-                if response.status != 201:
-                    if isinstance(data, list):
-                        error_msg = ", ".join(str(x) for x in data)
-                    else:
-                        error_msg = data.get("message", "Unknown error")
-                    raise LoginFailed(f"Login failed ({response.status}): {error_msg}")
-    
-                try:
                     token_data = data["token"]
                     self._access_token = token_data["access_token"]
                     self._refresh_token = token_data.get("refresh_token")
@@ -97,8 +131,8 @@ class SmartTub:
     
                     logger.debug("SmartTub login successful")
     
-                except KeyError as exc:
-                    raise LoginFailed(
+                except (KeyError, TypeError, ValueError, OverflowError) as exc:
+                    raise APIError(
                         "Login successful but response format was unexpected"
                     ) from exc
             outcome = "success"
@@ -118,12 +152,13 @@ class SmartTub:
         if not self._access_token:
             raise RuntimeError("not logged in")
         if self._token_expires_at and datetime.datetime.now() > self._token_expires_at:
-            # Token expired - re-authenticate using stored credentials
-            if self._username and self._password:
-                logger.debug("token expired, re-authenticating")
-                await self.login(self._username, self._password)
-            else:
-                raise RuntimeError("token expired and no credentials available")
+            async with self._login_lock:
+                if datetime.datetime.now() <= self._token_expires_at:
+                    return
+                if self._username and self._password:
+                    await self.login(self._username, self._password)
+                else:
+                    raise LoginFailed("Token expired")
 
     async def request(self, method, path, body=None):
         """Generic method for making an authenticated request to the API
@@ -131,6 +166,10 @@ class SmartTub:
         This is used by resource objects associated with this API object
         """
 
+        # Share a cooldown across reads and writes to the same resource,
+        # including commands, commissioning and optional coordinators.
+        resource = tuple(path.split("?", 1)[0].split("/")[:3])
+        self._check_retry(resource)
         await self._require_login()
 
         began = monotonic()
@@ -141,14 +180,9 @@ class SmartTub:
                 method, f"{self.API_BASE}/{path}", headers=self._headers, json=body
             )
             status = r.status
-            try:
-                r.raise_for_status()
-            except aiohttp.ClientResponseError as e:
-                raise APIError(e)
-            if int(r.headers["content-length"]) == 0:
-                ret = None
-            else:
-                ret = await r.json()
+            async with r:
+                self._check_response(resource, r)
+                ret = await r.json() if await r.read() else None
             outcome = "success"
             logger.debug("%s %s successful", method, endpoint_label(method, path))
             return ret
@@ -275,7 +309,7 @@ class Spa:
         try:
             return SpaStateFull(self, full_status)
         except Exception:
-            logger.error(f"Failed to parse fullStatus response: {full_status}")
+            logger.error("Failed to parse SmartTub fullStatus response")
             raise
 
     async def get_debug_status(self) -> dict:
@@ -359,15 +393,14 @@ class SpaState:
         self._prop(
             "fieldsLastUpdated",
             constructor=lambda d: {
-                k: dateutil.parser.isoparse(v) if v is not None else None
-                for k, v in d.items()
-            },
+                k: stamp(v) for k, v in d.items()
+            } if isinstance(d, dict) else {},
         )
         self._prop("flowSwitch")
         self._prop("heatMode", constructor=lambda x: Spa.HeatMode[x])
         self._prop("heater")
         self._prop("highTemperatureLimit")
-        self._prop("lastUpdated", constructor=dateutil.parser.isoparse)
+        self._prop("lastUpdated", constructor=stamp)
         self._prop("lights")  # seems to be None even when there are lights?
         self._prop("location")
         self._prop(
@@ -457,7 +490,7 @@ class SpaWaterState(SpaState):
         self.properties = properties.copy()
 
         self._prop("temperature")
-        self._prop("temperatureLastUpdated", constructor=dateutil.parser.isoparse)
+        self._prop("temperatureLastUpdated", constructor=stamp)
 
 
 class SpaPrimaryFiltrationCycle(SpaState):
@@ -671,9 +704,14 @@ class SpaSensor:
         return f"<SpaSensor {self.name} ({self.type})"
 
 
-class LoginFailed(RuntimeError):
-    pass
-
-
 class APIError(RuntimeError):
-    pass
+    """Expose only safe response metadata to coordinators and telemetry."""
+
+    def __init__(self, message="SmartTub request failed", *, status=None, retry_after=None):
+        super().__init__(message)
+        self.status = status
+        self.retry_after = retry_after
+
+
+class LoginFailed(APIError):
+    authentication_failed = True

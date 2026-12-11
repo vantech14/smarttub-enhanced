@@ -12,5 +12,18 @@
     "snooze_reminder": {
       "service": "mdi:timer-pause"
     }
+  },
+  "entity": {
+    "button": {
+      "refresh_spa_status": {
+        "default": "mdi:refresh"
+      },
+      "refresh_maintenance_reminders": {
+        "default": "mdi:calendar-refresh"
+      },
+      "refresh_advanced_diagnostics": {
+        "default": "mdi:refresh"
+      }
+    }
   }
 }

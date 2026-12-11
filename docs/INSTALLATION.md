@@ -4,6 +4,12 @@
 
 Requires Home Assistant Core 2026.12.0 or later and a compatible SmartTub account. The independent integration lives at `custom_components/smarttub_enhanced` and has domain `smarttub_enhanced`. V1.0.x uses `smarttub`; do not treat this domain change as an ordinary in-place update.
 
+## Testing the development branch
+
+Back up Home Assistant first. For an existing Enhanced 1.1.x installation, download the [development archive](https://github.com/vantech14/smarttub-enhanced/archive/refs/heads/development.zip), replace the complete `/config/custom_components/smarttub_enhanced` directory and restart. Keep the existing configuration entry. Check the loaded version, entity IDs, lighting profiles and history. The hourly hardware option replaces the interval selector. If you roll back to 1.1.5, restore your preferred hardware interval.
+
+For a new installation or a migration from the built-in integration or Enhanced 1.0.x, follow the instructions below using the development archive in place of the release archive.
+
 ## Before migrating an existing installation
 
 1. Make a complete Home Assistant backup. Record the existing entity IDs, device and area assignments, dashboards, automations, energy dashboard sources and relevant configuration.

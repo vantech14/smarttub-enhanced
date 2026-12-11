@@ -7,15 +7,15 @@ LEGACY_DOMAIN = "smarttub"
 
 EVENT_SMARTTUB = DOMAIN
 
-SCAN_INTERVAL = 30
+SCAN_INTERVAL = 60
 REMINDER_SCAN_INTERVAL = 6 * 60 * 60
 ERROR_DETAILS_INTERVAL = 5 * 60
 ERROR_DETAILS_RETRY_INTERVAL = 30
 ERROR_DETAILS_TIMEOUT = 5
 
 POLLING_TIMEOUT = 30
-# consecutive failed polls for which the last known data is kept
-MAX_STALE_POLLS = 3
+# Maximum age of a cached operational snapshot across failed polls.
+MAX_CACHED_SECONDS = 180
 API_TIMEOUT = 5
 
 DEFAULT_MIN_TEMP = 18.5

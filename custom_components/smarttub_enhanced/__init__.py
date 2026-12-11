@@ -7,6 +7,7 @@ from homeassistant.helpers.typing import ConfigType
 
 from .const import DOMAIN
 from .controller import SmartTubConfigEntry, SmartTubController
+from .hardware_diagnostics import OPTION_HARDWARE_INTERVAL
 from .services import async_setup_services
 
 PLATFORMS = [
@@ -31,6 +32,11 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 
 async def async_setup_entry(hass: HomeAssistant, entry: SmartTubConfigEntry) -> None:
     """Set up a smarttub config entry."""
+
+    if OPTION_HARDWARE_INTERVAL in entry.options:
+        options = dict(entry.options)
+        options.pop(OPTION_HARDWARE_INTERVAL)
+        hass.config_entries.async_update_entry(entry, options=options)
 
     controller = SmartTubController(hass)
 

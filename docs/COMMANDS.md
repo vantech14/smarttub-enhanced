@@ -10,19 +10,19 @@ SmartTub Enhanced distinguishes a requested state from a confirmed cloud readbac
 2. Debounce rapid changes per device; retain the latest queued target.
 3. Serialize writes separately in the lighting, pump and thermostat configuration queues for each spa.
 4. Establish a fresh preflight readback and avoid redundant writes.
-5. Send the command, with targeted reads roughly every second during confirmation.
-6. Require two matching observations. For staged commands, confirm each step before the next.
+5. Send the command once and start readback immediately. Wait one second between reads for the first five seconds, two seconds until 15 seconds, then five seconds.
+6. Stop as soon as two consecutive observations match. For staged commands, confirm each step before the next.
 7. Publish the result and reconcile uncertain state without blindly repeating toggles.
 
-The default debounce is 3 seconds (configurable 0–5 seconds). Confirmation is 30 seconds by default (configurable 15–60 seconds); multi-stage commands may need longer. Requests and reads also have bounded timeouts. Changes to command timing reload the integration and are blocked when commands, commissioning or unresolved writes are outstanding.
+The default debounce is 3 seconds (configurable 0–5 seconds). Confirmation is 30 seconds by default (configurable 15–60 seconds); multi-stage commands may need longer. Each write has a 15-second timeout. Individual reads have a five-second timeout within the confirmation window. Changes to command timing reload the integration and are blocked when commands, commissioning or unresolved writes are outstanding.
 
-Regular full-status polling continues. Revision and guard checks reduce the risk that an older full-status response overwrites a newer targeted confirmation.
+Confirmation runs independently of the one-minute operational poll. Revision and guard checks reduce the risk that an older full-status response overwrites a newer targeted confirmation.
 
-## Thermostat (V1.1.4 DEV)
+## Thermostat
 
 Temperature and heat-mode changes use the same debounce and confirmation settings as pumps and lights. The climate entity displays the requested setting as soon as Home Assistant queues it. It sends one absolute configuration PATCH after reading the current setting, then waits for two consecutive matching readings from the same endpoint. The integration prefers `fullStatus` and uses `/status` when `fullStatus` omits the setting.
 
-If confirmation expires, the displayed setting returns to its last confirmed value. The integration takes an additional `/status` reading for diagnostics and requests a coordinator refresh in the background. Two consecutive regular polls that report the same value from the same endpoint can resolve an uncertain thermostat setting and reopen integration settings. The command history keeps the original timeout result. A newer explicit absolute request also reconciles the earlier write before sending its own. Each command attempt sends at most one write.
+If confirmation expires, the displayed setting returns to its last confirmed value. The integration takes an additional `/status` reading for diagnostics and requests a coordinator refresh in the background. Two consecutive regular polls without suspected stale data that report the same value from the same endpoint can resolve an uncertain thermostat setting and reopen integration settings. The command history keeps the original timeout result. A newer explicit absolute request also reconciles the earlier write before sending its own. Each command attempt sends at most one write.
 
 Temperature targets are rounded to one decimal place within the 18.5–40 °C range. The water temperature and heater action come from the operational coordinator. Automations that depend on a confirmed command can check the climate entity's `temperature_command` and `heat_mode_command` attributes. Downloaded diagnostics include the readback values, errors, and timings.
 

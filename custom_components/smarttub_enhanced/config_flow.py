@@ -4,8 +4,9 @@ import asyncio
 from collections.abc import Mapping
 from typing import Any, override
 
+from aiohttp import ClientError
 import probatio
-from .api import LoginFailed
+from .api import APIError, LoginFailed
 
 from homeassistant.config_entries import (
     SOURCE_REAUTH, ConfigEntry, ConfigFlow, ConfigFlowResult, OptionsFlowWithReload,
@@ -22,7 +23,7 @@ from .commissioning import (
     mode_plan, mode_progress, ordered_zones, zone_label, scan_plan, assessment_summary,
 )
 from .controller import SmartTubController
-from .hardware_diagnostics import OPTION_HARDWARE, OPTION_HARDWARE_INTERVAL, DEFAULT_HARDWARE_INTERVAL, HARDWARE_INTERVALS
+from .hardware_diagnostics import OPTION_HARDWARE
 from .energy import OPTION_ENERGY
 from .thermal_tracking import OPTION_THERMAL
 
@@ -60,6 +61,8 @@ class SmartTubConfigFlow(ConfigFlow, domain=DOMAIN):
 
             except LoginFailed:
                 errors["base"] = "invalid_auth"
+            except (APIError, TimeoutError, ClientError):
+                errors["base"] = "cannot_connect"
             else:
                 await self.async_set_unique_id(account.id)
 
@@ -169,7 +172,7 @@ class SmartTubLightOptionsFlow(OptionsFlowWithReload):
 
     async def async_step_energy_thermal(self, user_input=None) -> ConfigFlowResult:
         controller = getattr(self.config_entry, "runtime_data", None)
-        if controller is None or not controller.coordinator.data:
+        if controller is None or not controller.coordinators:
             return self.async_abort(reason="not_loaded")
         if self._reload_blocked(controller):
             return self.async_abort(reason="command_settings_busy")
@@ -195,7 +198,7 @@ class SmartTubLightOptionsFlow(OptionsFlowWithReload):
 
     async def async_step_advanced_diagnostics(self, user_input=None) -> ConfigFlowResult:
         controller = getattr(self.config_entry, "runtime_data", None)
-        if controller is None or not controller.coordinator.data:
+        if controller is None or not controller.coordinators:
             return self.async_abort(reason="not_loaded")
         if self._reload_blocked(controller):
             return self.async_abort(reason="command_settings_busy")
@@ -203,25 +206,19 @@ class SmartTubLightOptionsFlow(OptionsFlowWithReload):
             return self.async_create_entry(title="", data={
                 **self.config_entry.options,
                 OPTION_HARDWARE: user_input[OPTION_HARDWARE] == "on",
-                OPTION_HARDWARE_INTERVAL: int(user_input[OPTION_HARDWARE_INTERVAL]),
             })
         options = self.config_entry.options
-        interval = options.get(OPTION_HARDWARE_INTERVAL, DEFAULT_HARDWARE_INTERVAL)
-        if interval not in HARDWARE_INTERVALS:
-            interval = DEFAULT_HARDWARE_INTERVAL
         return self.async_show_form(
             step_id="advanced_diagnostics",
             data_schema=probatio.Schema({
                 probatio.Required(OPTION_HARDWARE, default="on" if options.get(OPTION_HARDWARE) is True else "off"):
                     probatio.In({"off": "Disabled (manual refresh only)", "on": "Enabled"}),
-                probatio.Required(OPTION_HARDWARE_INTERVAL, default=str(interval)):
-                    probatio.In({str(x): f"{x} minutes" for x in HARDWARE_INTERVALS}),
             }),
         )
 
     async def async_step_command_settings(self, user_input=None) -> ConfigFlowResult:
         controller = getattr(self.config_entry, "runtime_data", None)
-        if controller is None or not controller.coordinator.data:
+        if controller is None or not controller.coordinators:
             return self.async_abort(reason="not_loaded")
         if self._reload_blocked(controller):
             return self.async_abort(reason="command_settings_busy")
@@ -245,7 +242,7 @@ class SmartTubLightOptionsFlow(OptionsFlowWithReload):
 
     async def async_step_lighting(self, user_input=None) -> ConfigFlowResult:
         controller = getattr(self.config_entry, "runtime_data", None)
-        if controller is None or not controller.coordinator.data:
+        if controller is None or not controller.coordinators:
             return self.async_abort(reason="not_loaded")
         self._choices = {}
         self._labels = {}

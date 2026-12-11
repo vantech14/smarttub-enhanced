@@ -6,7 +6,8 @@
       "legacy_changed": "The previous SmartTub entry changed during setup. Disable it and start again."
     },
     "error": {
-      "invalid_auth": "[%key:common::config_flow::error::invalid_auth%]"
+      "invalid_auth": "[%key:common::config_flow::error::invalid_auth%]",
+      "cannot_connect": "Could not connect to SmartTub. Try again later."
     },
     "step": {
       "reauth_confirm": {
@@ -64,6 +65,9 @@
       },
       "api_connected": {
         "name": "API connectivity"
+      },
+      "stale_response": {
+        "name": "Stale response"
       }
     },
     "climate": {
@@ -193,6 +197,12 @@
       },
       "estimated_ready_time": {
         "name": "Estimated ready time"
+      },
+      "last_spa_status_update": {
+        "name": "Last spa status update"
+      },
+      "spa_status_age": {
+        "name": "Spa status age"
       }
     },
     "switch": {
@@ -214,6 +224,12 @@
     "button": {
       "refresh_advanced_diagnostics": {
         "name": "Refresh advanced diagnostics"
+      },
+      "refresh_spa_status": {
+        "name": "Refresh spa status"
+      },
+      "refresh_maintenance_reminders": {
+        "name": "Refresh maintenance reminders"
       }
     }
   },
@@ -351,10 +367,9 @@
       },
       "advanced_diagnostics": {
         "title": "Advanced diagnostics",
-        "description": "Hardware uptime polling is optional and independent of normal status polling. Enable the desired diagnostic entities on the device page. Cellular readings use existing status data. Wi-Fi entities remain unknown until supported API fields are validated. Changes reload the integration.",
+        "description": "Optional hardware uptime polling runs once an hour. Use Refresh advanced diagnostics at any time, even with automatic polling disabled. Enable the desired diagnostic entities on the device page. Cellular readings use existing status data. Wi-Fi entities remain unknown until supported API fields are validated. Changes reload the integration.",
         "data": {
-          "advanced_hardware_enabled": "Automatic hardware diagnostics",
-          "advanced_hardware_interval_minutes": "Hardware polling interval"
+          "advanced_hardware_enabled": "Automatic hardware diagnostics"
         }
       },
       "energy_thermal": {
@@ -368,6 +383,11 @@
     },
     "progress": {
       "auto_dimming": "**Stage 3/4 — automated dimming assessment**\n\n**Zone:** {zone} — {zone_type} ({index}/{total})\n\n**Modes:** {mode}\n\n**PLEASE BE PATIENT** — the automated dimming assessment may take several minutes. Leave this wizard open.\n\nChecking exact steps first, then intermediate levels and repeatability. Unchanged commands are observed for up to 20 seconds and compared with both API endpoints. No user responses are required until review. Do not operate the lights."
+    }
+  },
+  "exceptions": {
+    "refresh_failed": {
+      "message": "Unable to refresh SmartTub data. Check connectivity and try again later."
     }
   }
 }

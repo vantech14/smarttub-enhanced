@@ -68,26 +68,66 @@ async def async_setup_entry(
             legacy = registry.async_get(legacy_id)
             if legacy is not None and legacy.config_entry_id == entry.entry_id:
                 registry.async_remove(legacy_id)
-        entities.append(SmartTubApiConnected(controller.coordinator, spa, controller.communication[spa.id]))
-        entities.append(SmartTubOnline(controller.coordinator, spa))
-        entities.append(SmartTubError(controller.coordinator, spa))
+        coordinator = controller.coordinators[spa.id]
+        entities.append(SmartTubApiConnected(coordinator, spa, controller.communication[spa.id]))
+        entities.append(SmartTubStaleResponse(coordinator, spa, controller.freshness[spa.id]))
+        reminders = controller.reminder_coordinators[spa.id]
+        reminders.async_when_ready(
+            lambda spa=spa, reminders=reminders: async_add_entities([
+                SmartTubReminder(reminders, spa, reminder)
+                for reminder in reminders.data[ATTR_REMINDERS].values()
+            ])
+        )
+    async_add_entities(entities)
+
+    def discover(spa, coordinator):
+        entities = []
+        entities.append(SmartTubOnline(coordinator, spa))
+        entities.append(SmartTubError(coordinator, spa))
         entities.extend(
-            SmartTubPumpStatus(controller.coordinator, pump, controller.commands[spa.id])
-            for pump in controller.coordinator.data[spa.id][ATTR_PUMPS].values()
+            SmartTubPumpStatus(coordinator, pump, controller.commands[spa.id])
+            for pump in coordinator.data[ATTR_PUMPS].values()
             if pump_kind(pump) == "binary_sensor"
         )
-        entities.extend(
-            SmartTubReminder(controller.reminder_coordinator, spa, reminder)
-            for reminder in controller.reminder_coordinator.data[spa.id][ATTR_REMINDERS].values()
-        )
-        for sensor in controller.coordinator.data[spa.id][ATTR_SENSORS].values():
+        for sensor in coordinator.data[ATTR_SENSORS].values():
             name = sensor.name.strip("{}")
             if name.startswith("cover-"):
                 entities.append(
-                    SmartTubCoverSensor(controller.coordinator, spa, sensor)
+                    SmartTubCoverSensor(coordinator, spa, sensor)
                 )
 
-    async_add_entities(entities)
+        return entities
+
+    controller.async_discover(async_add_entities, discover)
+
+
+class SmartTubStaleResponse(SmartTubEntity, BinarySensorEntity):
+    """Suspicion of outdated cloud data, independent of device availability."""
+
+    _attr_device_class = BinarySensorDeviceClass.PROBLEM
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_translation_key = "stale_response"
+    _unrecorded_attributes = frozenset({
+        "last_successful_cloud_response", "spa_status_age_seconds", "unchanged_status_responses",
+        "last_spa_status_update", "water_temperature_updated",
+    })
+
+    def __init__(self, coordinator, spa, freshness):
+        super().__init__(coordinator, spa, "stale_response")
+        self.freshness = freshness
+
+    @property
+    def available(self):
+        return True
+
+    @property
+    def is_on(self):
+        return self.freshness.stale
+
+    @property
+    def extra_state_attributes(self):
+        return self.freshness.attributes()
+
 
 
 class SmartTubApiConnected(SmartTubEntity, BinarySensorEntity):
@@ -164,9 +204,13 @@ class SmartTubReminder(SmartTubEntity, BinarySensorEntity):
         }
 
     @property
+    def available(self) -> bool:
+        return super().available and self.reminder_id in self.coordinator.data[ATTR_REMINDERS]
+
+    @property
     def reminder(self) -> SpaReminder:
         """Return the underlying SpaReminder object for this entity."""
-        return self.coordinator.data[self.spa.id][ATTR_REMINDERS][self.reminder_id]
+        return self.coordinator.data[ATTR_REMINDERS][self.reminder_id]
 
     @property
     @override
@@ -219,7 +263,7 @@ class SmartTubError(SmartTubEntity, BinarySensorEntity):
     @property
     def error_code(self) -> int:
         """Return the error code currently reported by the spa (0 if none)."""
-        status = self.coordinator.data[self.spa.id][ATTR_STATUS]
+        status = self.coordinator.data[ATTR_STATUS]
         return getattr(status, "error_code", None) or 0
 
     @property
@@ -227,7 +271,7 @@ class SmartTubError(SmartTubEntity, BinarySensorEntity):
         """Return the SpaError for the current error code, if known."""
         if not (code := self.error_code):
             return None
-        errors: list[SpaError] = self.coordinator.data[self.spa.id][ATTR_ERRORS]
+        errors: list[SpaError] = self.coordinator.data[ATTR_ERRORS]
         matches = [error for error in errors if error.code == code]
         return next((error for error in matches if error.active), None) or next(
             iter(matches), None

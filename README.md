@@ -59,7 +59,7 @@ SmartTub Enhanced separates requested equipment states from confirmed cloud-repo
 - Immediate visual feedback.
 - Independent lighting and pump command queues.
 - Configurable command debounce and confirmation timing.
-- Fast targeted polling following commands.
+- Immediate command readback, slowing from 1 to 2 to 5 seconds while confirmation is pending.
 - Command failure and confirmation indicators.
 - Protection against unnecessary or repeated toggle commands.
 - Command history and diagnostic information.
@@ -109,7 +109,8 @@ Available functionality depends on the equipment and capabilities reported by yo
 Monitor the health, connectivity and performance of your SmartTub connection.
 
 - Cloud connectivity.
-- Last successful communication.
+- Last successful cloud communication, last spa status update and spa status age.
+- **Stale response** warning for suspected outdated spa data.
 - API response times.
 - Cellular signal strength and quality.
 - Network operator information.
@@ -117,7 +118,9 @@ Monitor the health, connectivity and performance of your SmartTub connection.
 - Recent command history.
 - Downloadable diagnostic information.
 
-Intelligent polling and local calculations help minimise unnecessary cloud API requests.
+Status refreshes every minute and backs off during outages. Reminders refresh every six hours. Optional hardware and energy polling run hourly. With all monitoring enabled, the nominal idle total is **1,496 requests per spa per day**, about **48% fewer** than Home Assistant's built-in SmartTub integration.
+
+Use **Refresh spa status**, **Refresh maintenance reminders** or **Refresh advanced diagnostics** to update just one area. A successful cloud request can return cached data. Check the spa itself before acting on a failed command or a freshness warning.
 
 [Diagnostics guide](docs/DIAGNOSTICS.md) · [Polling architecture](docs/POLLING.md)
 

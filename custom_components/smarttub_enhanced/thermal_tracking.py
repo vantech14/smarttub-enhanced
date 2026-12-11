@@ -8,7 +8,7 @@ OPTION_THERMAL = "thermal_monitoring_enabled"
 MAX_POLL_GAP = 300
 MAX_STATUS_AGE = 48 * 3600
 MAX_TEMP_AGE = 48 * 3600
-MAX_ETA_STATUS_AGE = 6 * 3600
+MAX_ETA_STATUS_AGE = 3600
 MAX_REACHED_TEMP_AGE = 6 * 3600
 MAX_HEATING_ETA_TEMP_AGE = 5400
 MIN_SAMPLE_SECONDS = 900
@@ -32,9 +32,9 @@ def stamp(value):
         return None
     try:
         result = datetime.fromisoformat(value.replace("Z", "+00:00"))
-    except ValueError:
+        return result.astimezone(timezone.utc) if result.tzinfo is not None else None
+    except (ValueError, OverflowError):
         return None
-    return result.astimezone(timezone.utc) if result.tzinfo is not None else None
 
 
 class ThermalHistory:

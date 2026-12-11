@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.2.0-dev.1 — Polling and diagnostics
+
+- Use independent per-spa status and reminder schedules. Poll status every minute with adaptive backoff, reminders every six hours and optional hardware hourly. Retire the hardware interval option.
+- Add diagnostic buttons for status and reminders alongside the existing hardware refresh. Recover failed discovery independently.
+- Slow command readbacks progressively during delays and respect server retry instructions. Retain existing queues, commissioning profiles and write safeguards.
+- Add Stale response, Last spa status update and Spa status age. Separate cloud success from suspected cached data in diagnostics and thermal learning. Physical spa validation is pending.
+
 ## 1.1.5 — Documentation and attribution
 
 - Simplify the README and move the safety notice to the bottom.

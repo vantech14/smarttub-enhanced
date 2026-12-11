@@ -1,4 +1,4 @@
-"""Offline tests for thermal rate learning with simulated 30-second snapshots."""
+"""Offline tests for thermal rate learning with simulated 30- and 60-second snapshots."""
 import importlib.util
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -15,8 +15,8 @@ class ThermalTests(unittest.TestCase):
         self.start = datetime(2026, 12, 8, 10, tzinfo=timezone.utc)
 
     def simulate(self, history, mode="ON", initial=30.0, target=38.0, hours=1,
-                 sample_interval=900, legacy_online=True, rate=2.0):
-        for seconds in range(0, hours * 3600 + 1, 30):
+                 sample_interval=900, legacy_online=True, rate=2.0, poll_seconds=30):
+        for seconds in range(0, hours * 3600 + 1, poll_seconds):
             now = self.start + timedelta(seconds=seconds)
             # Temperature only updates every 15 minutes. Repeated polls
             # must not create additional independent temperature samples.
@@ -28,6 +28,16 @@ class ThermalTests(unittest.TestCase):
                              "fieldsLastUpdated": {"online": None if legacy_online is None else now.isoformat()},
                              "water": {"temperature": temp, "temperatureLastUpdated": water_at.isoformat()}}, now)
         return now
+
+    def test_minute_polling_uses_distinct_samples(self):
+        for mode in ("ON", "OFF"):
+            history = thermal.ThermalHistory()
+            now = self.simulate(history, mode, poll_seconds=60)
+            self.assertEqual(history.observation_counts["distinct_water_samples"], 5)
+            self.assertEqual(len(history.rates), 4)
+            self.assertAlmostEqual(history.rate(mode, now), 2)
+            history.status_at = now - timedelta(minutes=61)
+            self.assertIsNone(history.values(now)["time_to_setpoint"])
 
     def test_heating_and_eta(self):
         h = thermal.ThermalHistory()

@@ -53,41 +53,75 @@ async def async_setup_entry(
                 if private.get("suggested_unit_of_measurement") in (None, "s"):
                     private["suggested_unit_of_measurement"] = "h"
                     registry.async_update_entity_options(entity_id, "sensor.private", private)
-        entities.extend(
-            [
-                SmartTubLastCommunication(controller.coordinator, spa, controller.communication[spa.id]),
-                SmartTubApiLatency(controller.coordinator, spa, controller.communication[spa.id]),
-                SmartTubBuiltinSensor(controller.coordinator, spa, "State", "state"),
-                SmartTubBuiltinSensor(
-                    controller.coordinator, spa, "Flow Switch", "flow_switch"
-                ),
-                SmartTubBuiltinSensor(controller.coordinator, spa, "Ozone", "ozone"),
-                SmartTubBuiltinSensor(controller.coordinator, spa, "UV", "uv"),
-                SmartTubBuiltinSensor(
-                    controller.coordinator, spa, "Blowout Cycle", "blowout_cycle"
-                ),
-                SmartTubBuiltinSensor(
-                    controller.coordinator, spa, "Cleanup Cycle", "cleanup_cycle"
-                ),
-                SmartTubPrimaryFiltrationCycle(controller.coordinator, spa),
-                SmartTubSecondaryFiltrationCycle(controller.coordinator, spa),
-            ]
-        )
-
-        entities.extend(SmartTubNetworkSensor(controller.coordinator, spa, key)
-                        for key in NETWORK_SENSORS)
+        coordinator = controller.coordinators[spa.id]
+        entities.extend([
+            SmartTubLastCommunication(coordinator, spa, controller.communication[spa.id]),
+            SmartTubApiLatency(coordinator, spa, controller.communication[spa.id]),
+            SmartTubStatusTime(coordinator, spa, controller.freshness[spa.id], "last_spa_status_update"),
+            SmartTubStatusTime(coordinator, spa, controller.freshness[spa.id], "spa_status_age"),
+        ])
         entities.extend(SmartTubUptimeSensor(controller.hardware_coordinators[spa.id], spa, key)
                         for key in ("module_uptime", "network_uptime", "controller_uptime"))
 
-        entities.extend(SmartTubTemperatureSensor(controller.coordinator, spa, key)
-                        for key in ("water_temperature", "water_setpoint", "water_temperature_updated"))
         if monitor := controller.energy_monitors.get(spa.id):
             entities.extend(SmartTubEnergySensor(monitor, spa, key) for key in ENERGY_SENSORS)
+    async_add_entities(entities)
+
+    def discover(spa, coordinator):
+        entities = [
+            SmartTubBuiltinSensor(coordinator, spa, "State", "state"),
+            SmartTubBuiltinSensor(
+                coordinator, spa, "Flow Switch", "flow_switch"
+            ),
+            SmartTubBuiltinSensor(coordinator, spa, "Ozone", "ozone"),
+            SmartTubBuiltinSensor(coordinator, spa, "UV", "uv"),
+            SmartTubBuiltinSensor(
+                coordinator, spa, "Blowout Cycle", "blowout_cycle"
+            ),
+            SmartTubBuiltinSensor(
+                coordinator, spa, "Cleanup Cycle", "cleanup_cycle"
+            ),
+            SmartTubPrimaryFiltrationCycle(coordinator, spa),
+            SmartTubSecondaryFiltrationCycle(coordinator, spa),
+        ]
+
+        entities.extend(SmartTubNetworkSensor(coordinator, spa, key)
+                        for key in NETWORK_SENSORS)
+        entities.extend(SmartTubTemperatureSensor(coordinator, spa, key)
+                        for key in ("water_temperature", "water_setpoint", "water_temperature_updated"))
         if monitor := controller.thermal_monitors.get(spa.id):
-            entities.extend(SmartTubThermalSensor(controller.coordinator, spa, monitor, key)
+            entities.extend(SmartTubThermalSensor(coordinator, spa, monitor, key)
                             for key in THERMAL_SENSORS)
 
-    async_add_entities(entities)
+        return entities
+
+    controller.async_discover(async_add_entities, discover)
+
+
+class SmartTubStatusTime(SmartTubEntity, SensorEntity):
+    """Report the timestamp and locally calculated age of the last snapshot."""
+
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+
+    def __init__(self, coordinator, spa, freshness, key):
+        super().__init__(coordinator, spa, key)
+        self.freshness = freshness
+        self._attr_translation_key = key
+        if key == "spa_status_age":
+            self._attr_device_class = SensorDeviceClass.DURATION
+            self._attr_native_unit_of_measurement = UnitOfTime.SECONDS
+        else:
+            self._attr_device_class = SensorDeviceClass.TIMESTAMP
+
+    @property
+    def available(self):
+        return True
+
+    @property
+    def native_value(self):
+        if self.translation_key == "spa_status_age":
+            return self.freshness.age(datetime.now(timezone.utc))
+        return self.freshness.status_at
 
 
 NETWORK_SENSORS = (

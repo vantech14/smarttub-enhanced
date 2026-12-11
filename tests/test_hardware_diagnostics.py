@@ -31,9 +31,9 @@ class HardwareTests(unittest.TestCase):
         self.assertIsNone(hardware.hardware_interval({}))
         self.assertIsNone(hardware.hardware_interval({hardware.OPTION_HARDWARE: False}))
         self.assertIsNone(hardware.hardware_interval({hardware.OPTION_HARDWARE: "on"}))
-        self.assertEqual(hardware.hardware_interval({hardware.OPTION_HARDWARE: True}), timedelta(minutes=15))
+        self.assertEqual(hardware.hardware_interval({hardware.OPTION_HARDWARE: True}), timedelta(hours=1))
         for minutes in (5, 15, 30, 60):
             self.assertEqual(hardware.hardware_interval({hardware.OPTION_HARDWARE: True,
-                             hardware.OPTION_HARDWARE_INTERVAL: minutes}), timedelta(minutes=minutes))
+                             hardware.OPTION_HARDWARE_INTERVAL: minutes}), timedelta(hours=1))
         self.assertEqual(hardware.hardware_interval({hardware.OPTION_HARDWARE: True,
-                         hardware.OPTION_HARDWARE_INTERVAL: 1}), timedelta(minutes=15))
+                         hardware.OPTION_HARDWARE_INTERVAL: 1}), timedelta(hours=1))

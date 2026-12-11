@@ -34,20 +34,20 @@ async def async_setup_entry(
 
     controller = entry.runtime_data
 
-    entities = [
-        SmartTubLight(
-            controller.coordinator, light, controller.commands[spa.id],
-            profile_for(entry.options, spa.id, light.zone),
-            repeated_zone_type=sum(
-                zone_name_key(other.properties) == zone_name_key(light.properties)
-                for other in controller.coordinator.data[spa.id][ATTR_LIGHTS].values()
-            ) > 1,
-        )
-        for spa in controller.spas
-        for light in controller.coordinator.data[spa.id][ATTR_LIGHTS].values()
-    ]
+    def discover(spa, coordinator):
+        return [
+            SmartTubLight(
+                coordinator, light, controller.commands[spa.id],
+                profile_for(entry.options, spa.id, light.zone),
+                repeated_zone_type=sum(
+                    zone_name_key(other.properties) == zone_name_key(light.properties)
+                    for other in coordinator.data[ATTR_LIGHTS].values()
+                ) > 1,
+            )
+            for light in coordinator.data[ATTR_LIGHTS].values()
+        ]
 
-    async_add_entities(entities)
+    controller.async_discover(async_add_entities, discover)
 
 
 class SmartTubLight(SmartTubEntity, LightEntity):

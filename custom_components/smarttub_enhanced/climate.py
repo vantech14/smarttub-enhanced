@@ -51,12 +51,12 @@ async def async_setup_entry(
 
     controller = entry.runtime_data
 
-    entities = [
-        SmartTubThermostat(controller.coordinator, spa, controller.commands[spa.id])
-        for spa in controller.spas
-    ]
+    def discover(spa, coordinator):
+        return [
+            SmartTubThermostat(coordinator, spa, controller.commands[spa.id])
+        ]
 
-    async_add_entities(entities)
+    controller.async_discover(async_add_entities, discover)
 
 
 class SmartTubThermostat(SmartTubEntity, ClimateEntity):

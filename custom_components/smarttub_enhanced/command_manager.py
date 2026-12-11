@@ -33,6 +33,13 @@ type ConfigValue = float | str
 type ConfigReading = tuple[ConfigValue, str]
 
 
+def confirmation_delay(elapsed: float) -> float:
+    """Time between readbacks, measured from the start of this stage."""
+    if elapsed < 5:
+        return POLL_SECONDS
+    return 2.0 if elapsed < 15 else 5.0
+
+
 @dataclass
 class Request:
     key: Any
@@ -63,10 +70,16 @@ class CommandManager:
         self._wake = {kind: asyncio.Event() for kind in KINDS}
         self.debounce = debounce
         self.confirmation = confirmation
+        if confirmation is not None and (
+            type(confirmation) not in (int, float) or not 0 < confirmation <= 60
+        ):
+            self.confirmation = CONFIRM_SECONDS
         self.results = {}
         self.details = {}
         self.history = deque(maxlen=100)
         self.commissioning = None
+        self.confirmation_delays: dict[str, float] = {}
+        self.last_unconfirmed_at: datetime | None = None
 
     def snapshot(self):
         """Capture revisions before the fullStatus HTTP request."""
@@ -303,6 +316,14 @@ class CommandManager:
                 return f"{type(err).__name__} HTTP {status}"
         return type(err).__name__
 
+    async def _pause(self, kind, began, retry_after=0):
+        delay = max(confirmation_delay(monotonic() - began), retry_after or 0)
+        self.confirmation_delays[kind] = delay
+        try:
+            await asyncio.sleep(delay)
+        finally:
+            self.confirmation_delays.pop(kind, None)
+
     async def _confirm(self, kind, request, *, stable_actual=False, mode_only=False):
         """Bounded read-only reconciliation; require two consecutive fresh matches."""
         began = monotonic()
@@ -312,10 +333,14 @@ class CommandManager:
         try:
             async with asyncio.timeout(CONFIRM_SECONDS if self.confirmation is None else self.confirmation):
                 while True:
+                    retry_after = None
                     try:
                         fresh = await self._read(kind)
                     except Exception as err:
                         detail["readback_error"] = self._error_label(err)
+                        retry_after = getattr(err, "retry_after", None)
+                        if getattr(err, "authentication_failed", False):
+                            return False
                         count = 0
                     else:
                         item = fresh.get(request.key)
@@ -334,7 +359,7 @@ class CommandManager:
                             count = 0
                         if count >= 2:
                             return True
-                    await asyncio.sleep(POLL_SECONDS)
+                    await self._pause(kind, began, retry_after)
         except TimeoutError:
             return False
         finally:
@@ -444,10 +469,14 @@ class CommandManager:
         try:
             async with asyncio.timeout(CONFIRM_SECONDS if self.confirmation is None else self.confirmation):
                 while True:
+                    retry_after = None
                     try:
                         reading = await self._read_config(request.key, detail)
                     except Exception as err:
                         detail["readback_error"] = self._error_label(err)
+                        retry_after = getattr(err, "retry_after", None)
+                        if getattr(err, "authentication_failed", False):
+                            return False
                         previous = None
                     else:
                         if reading is None:
@@ -460,7 +489,7 @@ class CommandManager:
                             return True
                         else:
                             previous = reading
-                    await asyncio.sleep(POLL_SECONDS)
+                    await self._pause("config", began, retry_after)
         except TimeoutError:
             return False
         finally:
@@ -662,6 +691,8 @@ class CommandManager:
         self._active[kind].pop(request.key, None)
         if outcome in FAILURES:
             self._handle_failure(kind, request, outcome, error)
+        if outcome in ("write_unconfirmed", "confirmation_timeout"):
+            self.last_unconfirmed_at = datetime.now(timezone.utc)
         self._record_execution(kind, request, began, outcome, error)
         if (
             kind == "config" and request.key == CONFIG_TEMPERATURE

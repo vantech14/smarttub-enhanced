@@ -60,6 +60,7 @@ class TelemetryTests(unittest.TestCase):
         self.assertEqual(health.consecutive_failures, 2)
         health.record(tm.monotonic())
         self.assertTrue(health.connected)
+        self.assertEqual(health.snapshot()["last_failure"]["error"], "TimeoutError")
         self.assertEqual(health.consecutive_failures, 0)
 
     def test_error_label_does_not_include_message(self):
