@@ -1,12 +1,12 @@
 # Upstream baseline
 
-Reference snapshot only; **not an installable custom integration**. Original HA manifest is unchanged and has no custom integration version. No HACS release yet.
+SmartTub Enhanced is based on these upstream versions.
 
 - Home Assistant Core 2026.12.0: https://github.com/home-assistant/core/tree/7574142344f54a1d052918c7ecb7c5172f2a7dcb/homeassistant/components/smarttub
 - Python SmartTub v0.0.47: https://github.com/mdz/python-smarttub/tree/243bb69974be00731dffdc54f7792551ce44b6e0
 - Original manifest pins python-smarttub==0.0.47.
 
-All 18 HA component files and its 12 test/snapshot files, plus Python library source, packaging metadata, README, licence and tests, were imported unchanged and verified against original Git blob SHAs. Python upstream workflow/configuration files and lockfile are not included; this is not a full repository mirror. HA tests require upstream test infrastructure. Tests have not yet been executed. No private spa logs imported.
+The original snapshot was verified against upstream Git blob SHAs. The v1.1.0 archive preserves the 21 upstream test and fixture files and their source hashes. SmartTub Enhanced's active regression suite lives under `tests/`. [Archived Home Assistant tests](https://github.com/vantech14/smarttub-enhanced/tree/a8aa45296ddc000d0de886b25b1fcac877dc4f79/upstream/home-assistant/tests) · [Archived Python SmartTub tests](https://github.com/vantech14/smarttub-enhanced/tree/a8aa45296ddc000d0de886b25b1fcac877dc4f79/upstream/python-smarttub/tests) · [Archived source inventory](https://github.com/vantech14/smarttub-enhanced/blob/a8aa45296ddc000d0de886b25b1fcac877dc4f79/docs/UPSTREAM.md#verified-source-blob-inventory)
 
 Licences: Home Assistant Apache 2.0 (root LICENSE and upstream/home-assistant/LICENSE.md); Python SmartTub MIT (upstream/python-smarttub/LICENSE, Matt Zimmerman). Preserve notices when modifying or embedding.
 
@@ -33,18 +33,6 @@ Licences: Home Assistant Apache 2.0 (root LICENSE and upstream/home-assistant/LI
 | `custom_components/smarttub/strings.json` | `d797886363f5755fe010ae2ae611eb3b7b241516` |
 | `custom_components/smarttub/switch.py` | `e6813b47199ecd9c720dc1e4e591f4b908c8783f` |
 | `upstream/home-assistant/LICENSE.md` | `261eeb9e9f8b2b4b0d119366dda99c6fd7d35c64` |
-| `upstream/home-assistant/tests/components/smarttub/__init__.py` | `f76c4a227380e11c6a07bde61630c8da89cf2cc5` |
-| `upstream/home-assistant/tests/components/smarttub/conftest.py` | `7e96bdaa18dfe1c5a4abd4be84b2cdbf50977e1e` |
-| `upstream/home-assistant/tests/components/smarttub/snapshots/test_diagnostics.ambr` | `5dd19f2446173dfe0532230b62c3d570d0568cf4` |
-| `upstream/home-assistant/tests/components/smarttub/test_binary_sensor.py` | `61a3e293452464fe56121aa2535ba7ababc955d1` |
-| `upstream/home-assistant/tests/components/smarttub/test_climate.py` | `f7e21a460d49bd7d03aa2acb9f072810a8e6c26b` |
-| `upstream/home-assistant/tests/components/smarttub/test_config_flow.py` | `beb39f319de021752e2cbe278d038385c3e782e6` |
-| `upstream/home-assistant/tests/components/smarttub/test_controller.py` | `0c436a59f98f4df901ea0494e478e356fc5e69fc` |
-| `upstream/home-assistant/tests/components/smarttub/test_diagnostics.py` | `bf23fc385ff1e3842eb63a27bc69a73dd7face16` |
-| `upstream/home-assistant/tests/components/smarttub/test_init.py` | `5679348c7e7aca43958faa645eb3cfda5b1b936f` |
-| `upstream/home-assistant/tests/components/smarttub/test_light.py` | `a3e4e4a5cf757292356cfeac491c016e40328491` |
-| `upstream/home-assistant/tests/components/smarttub/test_sensor.py` | `9bdffb625347e56fdd662213a95c671d2ab8dba4` |
-| `upstream/home-assistant/tests/components/smarttub/test_switch.py` | `7d071d3a33577a3d5238e92abe14a63359e78510` |
 | `upstream/python-smarttub/LICENSE` | `71159d9215d5de9482ccf215129b7d8944354390` |
 | `upstream/python-smarttub/pyproject.toml` | `713e90bb4b5f553930d97c1ab6a24f8cec202481` |
 | `upstream/python-smarttub/pytest.ini` | `0fd281f36a6eb94951722dfa469cf8efe69f92cb` |
@@ -55,15 +43,6 @@ Licences: Home Assistant Apache 2.0 (root LICENSE and upstream/home-assistant/LI
 | `upstream/python-smarttub/smarttub/__init__.py` | `78475656e91c0b3fbc442de2e09563d43de67b76` |
 | `upstream/python-smarttub/smarttub/__main__.py` | `58dc9fa2ce1f8eb1154d5c747abe9263280af44f` |
 | `upstream/python-smarttub/smarttub/api.py` | `46ba5cd9acb523586e8519942255dde5f71abf29` |
-| `upstream/python-smarttub/tests/__init__.py` | `e69de29bb2d1d6434b8b29ae775ad8c2e48c5391` |
-| `upstream/python-smarttub/tests/conftest.py` | `996b41209c783c666c7ccaa85cfd3e5e7e7a7048` |
-| `upstream/python-smarttub/tests/integration/test_real_api.py` | `da3292184a727b7ad97998f4dacb8f00491bb131` |
-| `upstream/python-smarttub/tests/test_account.py` | `5a9f24f54a01dd8a31021acc02e0f154314efaf4` |
-| `upstream/python-smarttub/tests/test_api.py` | `9e25e0af01522dfaa17b23e3aba88aec14148809` |
-| `upstream/python-smarttub/tests/test_light.py` | `55ef780ea7ad304b4212697372d154f979aef9a8` |
-| `upstream/python-smarttub/tests/test_pump.py` | `8bcb8ceefe8517b365032dea598bc9129ce08085` |
-| `upstream/python-smarttub/tests/test_reminder.py` | `75906435e3cd78429abf49b912b989676bdd2166` |
-| `upstream/python-smarttub/tests/test_spa.py` | `1ca69f0a45d74466940f9072953294525e4fa4ff` |
 
 ## Integration brand image
 
