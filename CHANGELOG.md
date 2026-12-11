@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.1.5 — Documentation and attribution
+
+- Simplify the README and move the safety notice to the bottom.
+- Add a NOTICE file recognising vantech14 contributions and preserving upstream attribution.
+- Align the integration manifest with the release version. No functional code changes relative to the v1.1.4 tag.
+
 ## 1.1.4-dev.1 — Thermostat confirmation and recovery
 
 - Extend the command manager to temperature and heat-mode settings, using the existing configurable debounce and confirmation timings (3 and 30 seconds by default).
