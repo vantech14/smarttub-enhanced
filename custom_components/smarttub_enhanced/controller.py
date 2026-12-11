@@ -10,6 +10,7 @@ from aiohttp import client_exceptions
 from .api import APIError, LoginFailed, SmartTub, Spa, SpaError
 from .api.api import Account
 
+from homeassistant.components import persistent_notification
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_EMAIL, CONF_PASSWORD
 from homeassistant.core import HomeAssistant, callback
@@ -43,6 +44,7 @@ from .thermal_tracking import OPTION_THERMAL
 from .thermal_monitor import ThermalMonitor
 from .migration import async_import_history, matching_legacy_entries
 from .telemetry import ApiTelemetry, SpaCommunication, error_label
+from .thermostat_notifications import temperature_failure_notification
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -115,6 +117,10 @@ class SmartTubController:
                 ),
                 debounce=entry.options.get(OPTION_DEBOUNCE, DEBOUNCE_SECONDS),
                 confirmation=entry.options.get(OPTION_CONFIRM, CONFIRM_SECONDS),
+                refresh=self.coordinator.async_request_refresh,
+                temperature_failure=lambda record, spa=spa: self._notify_temperature_failure(
+                    entry.entry_id, spa, record
+                ),
             )
             for spa in self.spas
         }
@@ -161,6 +167,14 @@ class SmartTubController:
         self.async_register_devices(entry)
 
         return True
+
+    @callback
+    def _notify_temperature_failure(self, entry_id: str, spa: Spa, record: dict[str, Any]) -> None:
+        """Publish a persistent alert even when the command came from an automation."""
+        persistent_notification.async_create(
+            self._hass,
+            **temperature_failure_notification(get_spa_name(spa), entry_id, spa.id, record),
+        )
 
     async def async_stop_commissioning(self) -> None:
         for manager in self.commands.values():
@@ -290,6 +304,7 @@ class SmartTubController:
         if manager is not None:
             pumps = manager.observe_full(ATTR_PUMPS, pumps, revision)
             lights = manager.observe_full(ATTR_LIGHTS, lights, revision)
+            manager.observe_full("config", manager.config_values(full_status), revision)
         return {
             ATTR_STATUS: full_status,
             ATTR_PUMPS: pumps,

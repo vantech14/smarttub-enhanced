@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.1.4 — Thermostat command confirmation (DEV)
+
+- Extend the command manager to temperature and heat-mode settings, using the existing configurable debounce and confirmation timings (3 and 30 seconds by default).
+- Show requested thermostat settings immediately; serialize configuration writes and require two matching fullStatus readbacks before confirmation. Compare the status endpoint on timeout for diagnostics only.
+- Restore the latest confirmed target on failure, request a normal refresh, and record results, timing and readback details. No automatic repeat writes; newer explicit absolute requests reconcile first.
+- Create a Home Assistant persistent notification for unconfirmed temperature commands, including scheduled automation requests. Show the requested and reported targets, confirmation result and available endpoint diagnostics; retain one alert per spa/entry until manually dismissed, replacing it on a subsequent failure. Do not imply the physical spa rejected a command when the API may have returned incorrect data.
+- Retain confirmed-only water temperature and heater telemetry, the independent domain, entity IDs and the V1.1.3 thermal learning changes. Add offline regression tests; live device validation pending.
+
 ## 1.1.3 — Temperature-led thermal learning
 
 - Retain temperature references across heater transitions and unchanged readings. Learn from distinct source timestamps and a minimum 0.5°C change over 15 minutes to 48 hours, including slow summer cooling and short heating cycles.

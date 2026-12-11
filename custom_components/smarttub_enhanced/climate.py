@@ -17,6 +17,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 
+from .command_manager import CommandManager, CONFIG_TEMPERATURE, CONFIG_HEAT_MODE
 from .const import DEFAULT_MAX_TEMP, DEFAULT_MIN_TEMP
 from .controller import SmartTubConfigEntry
 from .entity import SmartTubEntity
@@ -51,7 +52,8 @@ async def async_setup_entry(
     controller = entry.runtime_data
 
     entities = [
-        SmartTubThermostat(controller.coordinator, spa) for spa in controller.spas
+        SmartTubThermostat(controller.coordinator, spa, controller.commands[spa.id])
+        for spa in controller.spas
     ]
 
     async_add_entities(entities)
@@ -75,10 +77,36 @@ class SmartTubThermostat(SmartTubEntity, ClimateEntity):
     _attr_translation_key = "thermostat"
 
     def __init__(
-        self, coordinator: DataUpdateCoordinator[dict[str, Any]], spa: Spa
+        self, coordinator: DataUpdateCoordinator[dict[str, Any]], spa: Spa,
+        commands: CommandManager,
     ) -> None:
         """Initialize the entity."""
         super().__init__(coordinator, spa, "Thermostat")
+        self.commands = commands
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        temperature = self.commands.entity_attributes("config", CONFIG_TEMPERATURE)
+        mode = self.commands.entity_attributes("config", CONFIG_HEAT_MODE)
+        return {
+            "command_pending": temperature["command_pending"] or mode["command_pending"],
+            "temperature_command_status": temperature["command_status"],
+            "heat_mode_command_status": mode["command_status"],
+            "requested_temperature": temperature["requested_state"],
+            "confirmed_temperature": temperature["confirmed_state"],
+            "confirmed_heat_mode": mode["confirmed_state"],
+            "temperature_command": temperature,
+            "heat_mode_command": mode,
+        }
+
+    @property
+    def icon(self) -> str:
+        keys = (CONFIG_TEMPERATURE, CONFIG_HEAT_MODE)
+        for status in ("awaiting_confirmation", "queued", "debouncing", "failed"):
+            for key in keys:
+                if self.commands.status("config", key) == status:
+                    return self.commands.icon("config", key, "mdi:thermostat")
+        return "mdi:thermostat"
 
     @property
     @override
@@ -98,9 +126,10 @@ class SmartTubThermostat(SmartTubEntity, ClimateEntity):
 
     @property
     @override
-    def preset_mode(self) -> str:
-        """Return the current preset mode."""
-        return PRESET_MODES[self.spa_status.heat_mode]
+    def preset_mode(self) -> str | None:
+        """Return the requested or confirmed preset mode."""
+        mode = self.commands.displayed("config", CONFIG_HEAT_MODE)
+        return PRESET_MODES.get(Spa.HeatMode.__members__.get(mode))
 
     @property
     @override
@@ -112,18 +141,16 @@ class SmartTubThermostat(SmartTubEntity, ClimateEntity):
     @override
     def native_target_temperature(self) -> float | None:
         """Return the target water temperature."""
-        return self.spa_status.set_temperature
+        return self.commands.displayed("config", CONFIG_TEMPERATURE)
 
     @override
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set new target temperature."""
         temperature = kwargs[ATTR_TEMPERATURE]
-        await self.spa.set_temperature(temperature)
-        await self.coordinator.async_refresh()
+        self.commands.submit("config", CONFIG_TEMPERATURE, temperature)
 
     @override
     async def async_set_preset_mode(self, preset_mode: str) -> None:
         """Activate the specified preset mode."""
         heat_mode = HEAT_MODES[preset_mode]
-        await self.spa.set_heat_mode(heat_mode)
-        await self.coordinator.async_refresh()
+        self.commands.submit("config", CONFIG_HEAT_MODE, heat_mode.name)

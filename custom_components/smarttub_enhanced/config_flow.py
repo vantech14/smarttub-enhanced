@@ -165,7 +165,7 @@ class SmartTubLightOptionsFlow(OptionsFlowWithReload):
         if controller is None or not controller.coordinator.data:
             return self.async_abort(reason="not_loaded")
         if any(manager.pending_count or manager.commissioning is not None or
-               any(manager._uncertain[kind] for kind in ("pumps", "lights"))
+               any(manager._uncertain.values())
                for manager in controller.commands.values()):
             return self.async_abort(reason="command_settings_busy")
         options = self.config_entry.options
@@ -193,7 +193,7 @@ class SmartTubLightOptionsFlow(OptionsFlowWithReload):
         if controller is None or not controller.coordinator.data:
             return self.async_abort(reason="not_loaded")
         if any(manager.pending_count or manager.commissioning is not None or
-               any(manager._uncertain[kind] for kind in ("pumps", "lights"))
+               any(manager._uncertain.values())
                for manager in controller.commands.values()):
             return self.async_abort(reason="command_settings_busy")
         if user_input is not None:
@@ -221,7 +221,7 @@ class SmartTubLightOptionsFlow(OptionsFlowWithReload):
         if controller is None or not controller.coordinator.data:
             return self.async_abort(reason="not_loaded")
         if any(manager.pending_count or manager.commissioning is not None or
-               any(manager._uncertain[kind] for kind in ("pumps", "lights"))
+               any(manager._uncertain.values())
                for manager in controller.commands.values()):
             return self.async_abort(reason="command_settings_busy")
         if user_input is not None:

@@ -6,6 +6,7 @@ from copy import deepcopy
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 import logging
+import math
 from time import monotonic
 from typing import Any
 
@@ -21,7 +22,10 @@ OPTION_DEBOUNCE = "command_debounce_seconds"
 OPTION_CONFIRM = "command_confirmation_seconds"
 FAILURES = ("preflight_failed", "write_unconfirmed", "confirmation_timeout", "previous_unconfirmed")
 FULL_GUARD_SECONDS = 5.0
-KINDS = ("pumps", "lights")
+KINDS = ("pumps", "lights", "config")
+CONFIG_TEMPERATURE = "setTemperature"
+CONFIG_HEAT_MODE = "heatMode"
+CONFIG_HEAT_MODES = ("AUTO", "ECONOMY", "DAY", "READY")
 
 
 @dataclass
@@ -36,10 +40,12 @@ class Request:
 class CommandManager:
     """One queue per spa/endpoint; serialize writes and share endpoint readbacks."""
 
-    def __init__(self, spa, notify, spawn, *, debounce=None, confirmation=None):
+    def __init__(self, spa, notify, spawn, *, debounce=None, confirmation=None, refresh=None, temperature_failure=None):
         self.spa = spa
         self._notify = notify
         self._spawn = spawn
+        self._refresh = refresh
+        self._temperature_failure = temperature_failure
         self.confirmed = {kind: {} for kind in KINDS}
         self._revision = {kind: 0 for kind in KINDS}
         self._guard_until = {kind: 0.0 for kind in KINDS}
@@ -69,6 +75,25 @@ class CommandManager:
             self.confirmed[kind].update(values)
         return dict(self.confirmed[kind])
 
+    @staticmethod
+    def config_values(state):
+        """Extract only confirmed thermostat settings, not water/heater telemetry."""
+        values = {}
+        raw = getattr(state, "set_temperature", None)
+        if raw is not None and not isinstance(raw, bool):
+            try:
+                value = float(raw)
+            except (TypeError, ValueError, OverflowError):
+                pass
+            else:
+                if math.isfinite(value):
+                    values[CONFIG_TEMPERATURE] = value
+        mode = getattr(state, "heat_mode", None)
+        name = getattr(mode, "name", mode)
+        if isinstance(name, str):
+            values[CONFIG_HEAT_MODE] = name
+        return values
+
     def actual(self, kind, key):
         return self.confirmed[kind][key]
 
@@ -78,12 +103,16 @@ class CommandManager:
             if pump_kind(item) == "select":
                 return item.state.name
             return item.state.name != "OFF"
+        if kind == "config":
+            return item
         return (item.mode, item.intensity)
 
     def displayed(self, kind, key):
         request = self._pending[kind].get(key)
         if request is not None:
             return request.target
+        if kind == "config":
+            return self.confirmed[kind].get(key)
         return self._state(kind, self.actual(kind, key))
 
     @staticmethod
@@ -126,6 +155,8 @@ class CommandManager:
             "lighting_mode_only_fallback": details.get("mode_only_fallback", False),
             "lighting_command_stages": details.get("stages"),
             "full_status_readback": details.get("full_status_actual"),
+            "status_endpoint_readback": details.get("status_endpoint_actual"),
+            "status_endpoint_error": details.get("status_endpoint_error"),
             "discarded_target": details.get("discarded_target"),
             "previous_write_unresolved": key in self._uncertain[kind],
         }
@@ -143,6 +174,14 @@ class CommandManager:
         """Publish requested state before starting any network operation."""
         if kind == "lights" and self.commissioning is not None:
             raise ValueError("Lighting commissioning is active")
+        if kind == "config":
+            if key == CONFIG_TEMPERATURE:
+                if (isinstance(target, bool) or not isinstance(target, (int, float))
+                        or not math.isfinite(target) or not 18.5 <= target <= 40):
+                    raise ValueError("Target temperature must be between 18.5 and 40 degrees Celsius")
+                target = round(float(target), 1)
+            elif key != CONFIG_HEAT_MODE or target not in CONFIG_HEAT_MODES:
+                raise ValueError("Unsupported thermostat setting")
         current = self._pending[kind].get(key)
         if current is not None and current.target == target and current.light_method == light_method:
             return
@@ -170,9 +209,13 @@ class CommandManager:
     async def _read(self, kind):
         """Get all objects for the endpoint; keep confirmed and desired separate."""
         async with asyncio.timeout(READ_SECONDS):
-            values = await (self.spa.get_pumps() if kind == "pumps" else self.spa.get_lights())
-        key_name = "id" if kind == "pumps" else "zone"
-        fresh = {getattr(item, key_name): item for item in values}
+            if kind == "config":
+                # Use the same authoritative endpoint as normal HA polling.
+                fresh = self.config_values(await self.spa.get_status_full())
+            else:
+                values = await (self.spa.get_pumps() if kind == "pumps" else self.spa.get_lights())
+                key_name = "id" if kind == "pumps" else "zone"
+                fresh = {getattr(item, key_name): item for item in values}
         self.confirmed[kind].update(fresh)
         self._revision[kind] += 1
         self._guard_until[kind] = monotonic() + FULL_GUARD_SECONDS
@@ -249,9 +292,9 @@ class CommandManager:
         if unresolved is not None:
             # A new explicit request is not permission to blindly repeat an
             # ambiguous earlier write. Establish its expected state first.
-            # Light writes are absolute, so an explicit new request may recover
-            # after a stable actual readback; toggles must match the old target.
-            if not await self._confirm(kind, unresolved, stable_actual=kind == "lights"):
+            # Light and thermostat writes are absolute, so an explicit new
+            # request may recover after stable readback; toggles must match the old target.
+            if not await self._confirm(kind, unresolved, stable_actual=kind in ("lights", "config")):
                 return "previous_unconfirmed", "previous write remains unresolved"
             self._uncertain[kind].pop(request.key, None)
             fresh = self.confirmed[kind]
@@ -271,6 +314,8 @@ class CommandManager:
 
         if kind == "lights":
             return await self._execute_light(request)
+        if kind == "config":
+            return await self._execute_config(request)
         if isinstance(request.target, str):
             return await self._execute_speed(request)
 
@@ -287,6 +332,31 @@ class CommandManager:
         self.details[f"{kind}:{request.key}"]["write_seconds"] = round(monotonic() - began, 3)
         if await self._confirm(kind, request):
             return ("confirmed_after_write_error" if write_error else "confirmed"), write_error
+        self._uncertain[kind][request.key] = request
+        return ("write_unconfirmed" if write_error else "confirmation_timeout"), write_error
+
+    async def _execute_config(self, request):
+        """One absolute thermostat write, followed by bounded fullStatus readback."""
+        kind = "config"
+        detail = self.details[f"{kind}:{request.key}"]
+        began = monotonic()
+        write_error = None
+        try:
+            async with asyncio.timeout(WRITE_SECONDS):
+                await self.spa.request("PATCH", "config", {request.key: request.target})
+        except Exception as err:
+            write_error = self._error_label(err)
+        detail["write_seconds"] = round(monotonic() - began, 3)
+        if await self._confirm(kind, request):
+            return ("confirmed_after_write_error" if write_error else "confirmed"), write_error
+        # Compare the inherited /status endpoint for troubleshooting only.
+        # Do not report success from conflicting or stale alternative readback.
+        try:
+            async with asyncio.timeout(READ_SECONDS):
+                actual = self.config_values(await self.spa.get_status())
+            detail["status_endpoint_actual"] = actual.get(request.key)
+        except Exception as err:
+            detail["status_endpoint_error"] = self._error_label(err)
         self._uncertain[kind][request.key] = request
         return ("write_unconfirmed" if write_error else "confirmation_timeout"), write_error
 
@@ -453,12 +523,14 @@ class CommandManager:
                     raise
                 self._active[kind].pop(request.key, None)
                 if outcome in FAILURES:
-                    # Discard queued follow-ups for unresolved devices except an
-                    # explicit absolute lighting OFF; it still reconciles first.
+                    # Keep explicit newer thermostat requests (absolute writes)
+                    # and lighting OFF; both must reconcile before writing again.
                     queued = self._queue[kind].get(request.key)
-                    preserve_off = kind == "lights" and queued is not None and queued.target[1] == 0
-                    discarded = None if preserve_off else self._queue[kind].pop(request.key, None)
-                    if not preserve_off:
+                    preserve = queued is not None and (
+                        kind == "config" or (kind == "lights" and queued.target[1] == 0)
+                    )
+                    discarded = None if preserve else self._queue[kind].pop(request.key, None)
+                    if not preserve:
                         self._pending[kind].pop(request.key, None)
                     detail = self.details[f"{kind}:{request.key}"]
                     detail["discarded_target"] = self._serializable(kind, discarded.target) if discarded else None
@@ -472,6 +544,13 @@ class CommandManager:
                         detail.get("stages"), detail.get("full_status_actual"), detail.get("full_status_error"),
                     )
                 self._record_execution(kind, request, began, outcome, error)
+                if (kind == "config" and request.key == CONFIG_TEMPERATURE
+                        and outcome in FAILURES and self._temperature_failure is not None):
+                    try:
+                        self._temperature_failure(deepcopy(self.history[-1]))
+                    except Exception as err:
+                        _LOGGER.warning("SmartTub temperature failure notification could not be created: %s",
+                                        self._error_label(err))
                 if error:
                     _LOGGER.debug("SmartTub %s command result: %s (%s), device=%s",
                                   kind, outcome, error, request.key)
@@ -481,6 +560,12 @@ class CommandManager:
                     self.results[f"{kind}:{request.key}"] = outcome
                 self._revision[kind] += 1
                 self._notify()
+                if kind == "config" and self._refresh is not None and not self._queue[kind]:
+                    # Refresh ordinary HA sensors even when confirmation failed.
+                    try:
+                        await self._refresh()
+                    except Exception as err:
+                        _LOGGER.debug("SmartTub thermostat refresh failed: %s", self._error_label(err))
         finally:
             # Config-entry background tasks are cancelled on unload.
             self._queue[kind].clear()
