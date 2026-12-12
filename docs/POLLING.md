@@ -20,7 +20,7 @@ One operational response supplies temperature, setpoint, heater, filtration, pum
 | --- | ---: | ---: | ---: |
 | Home Assistant SmartTub (Core 2026.12.0) | 2,880 | 86,400 | 1,051,200 |
 | Enhanced 1.1.5 | 3,008 | 90,240 | 1,097,920 |
-| Enhanced 1.2 development | 1,496 | 44,880 | 546,040 |
+| Enhanced 1.2.0 | 1,496 | 44,880 | 546,040 |
 
 The official integration reads status and reminders every minute. Enhanced 1.1.5 read status twice a minute and hardware every 15 minutes by default when enabled. The new schedule cuts routine requests by **48.1%** and **50.3%** respectively, saving 551,880 requests per year compared with 1.1.5.
 
