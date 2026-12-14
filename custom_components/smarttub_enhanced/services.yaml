@@ -1,7 +1,7 @@
 set_primary_filtration:
   target:
     entity:
-      integration: smarttub
+      integration: smarttub_enhanced
       domain: sensor
   fields:
     duration:
@@ -25,7 +25,7 @@ set_primary_filtration:
 set_secondary_filtration:
   target:
     entity:
-      integration: smarttub
+      integration: smarttub_enhanced
       domain: sensor
   fields:
     mode:
@@ -41,12 +41,12 @@ set_secondary_filtration:
 snooze_reminder:
   target:
     entity:
-      integration: smarttub
+      integration: smarttub_enhanced
       domain: binary_sensor
   fields:
     days:
       required: true
-      example: 7
+      example: 10
       selector:
         number:
           min: 10
@@ -56,7 +56,7 @@ snooze_reminder:
 reset_reminder:
   target:
     entity:
-      integration: smarttub
+      integration: smarttub_enhanced
       domain: binary_sensor
   fields:
     days:

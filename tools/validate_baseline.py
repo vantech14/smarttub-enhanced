@@ -1,6 +1,7 @@
 """Static checks for the independent SmartTub Enhanced integration."""
 import ast
 import json
+import re
 from pathlib import Path
 import sys
 
@@ -10,6 +11,15 @@ assert sys.version_info >= (3, 14, 2), "Use Python >=3.14.2 for target HA"
 manifest = json.loads((COMPONENT / "manifest.json").read_text())
 assert manifest["domain"] == "smarttub_enhanced"
 assert manifest["version"]
+# The UI action target must match the independent integration domain.
+service_yaml = (COMPONENT / "services.yaml").read_text(encoding="utf-8")
+actions = re.findall(r"^([a-z_]+):\s*$", service_yaml, re.MULTILINE)
+assert actions, "No action definitions found"
+for action in actions:
+    match = re.search(rf"^{action}:\s*\n((?:[ \t].*\n|\n)*)", service_yaml, re.MULTILINE)
+    assert match is not None, action
+    selectors = re.findall(r"^\s+integration:\s*([^\s#]+)", match.group(1), re.MULTILINE)
+    assert selectors == [manifest["domain"]], (action, selectors)
 assert "python-smarttub" not in " ".join(manifest["requirements"]).lower()
 assert (COMPONENT / "api" / "LICENSE").read_bytes() == (ROOT / "upstream/python-smarttub/LICENSE").read_bytes()
 for name in ("__init__.py", "__main__.py"):

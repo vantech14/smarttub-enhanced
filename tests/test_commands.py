@@ -394,6 +394,8 @@ class SpeedTests(unittest.IsolatedAsyncioTestCase):
             ("JET", "ONE_SPEED", "switch"), ("JET", "TWO_SPEED", "select"),
             ("BLOWER", "ONE_SPEED", "switch"), ("CIRCULATION", "ONE_SPEED", "binary_sensor"),
             ("CIRCULATION", "TWO_SPEED", "binary_sensor"), ("JET", "UNKNOWN", "binary_sensor"),
+            ("JET", "THREE_SPEED", "binary_sensor"), ("JET", "MULTI_SPEED", "binary_sensor"),
+            ("JET", None, "binary_sensor"), ("BLOWER", "TWO_SPEED", "select"),
         ):
             pump = SimpleNamespace(type=SimpleNamespace(name=type_name), speed=speed)
             self.assertEqual(cm.pump_kind(pump), expected)
@@ -404,6 +406,17 @@ class SpeedTests(unittest.IsolatedAsyncioTestCase):
         self.manager.observe_full("pumps", {"P1": pump}, self.manager.snapshot())
         with self.assertRaises(ValueError):
             self.manager.submit("pumps", "P1", True)
+
+    async def test_unknown_speed_rejects_all_commands(self):
+        pump = self.spa.pump()
+        pump.speed = "THREE_SPEED"
+        self.manager.observe_full("pumps", {"P1": pump}, self.manager.snapshot())
+        for target in (True, False, "OFF", "LOW", "HIGH"):
+            with self.subTest(target=target):
+                with self.assertRaisesRegex(ValueError, "Pump is read-only"):
+                    self.manager.submit("pumps", "P1", target)
+        await self.finish()
+        self.assertEqual(self.spa.writes, [])
 
     def test_error_label(self):
         exc = RuntimeError(SimpleNamespace(status=500))

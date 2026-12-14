@@ -19,7 +19,9 @@ The vendor endpoint toggles a pump rather than setting an absolute state. The in
 
 ## Two-speed pumps
 
-The provisional speed cycle is:
+The speed cycle assumed by Enhanced is consistent with the physical controls documented in the [Jacuzzi swim spa owner's manual](https://fliphtml5.com/iiho/gund/2026_Jacuzzi_Swim_Spa_Collection_Owners_Manual_Eng/). The [J-235](https://www.jacuzzi.com/en-gb/J-235-FY26.html) and [J-245](https://www.jacuzzi.com/en-gb/J-245.html) product specifications also identify two-speed primary pumps. These references establish that the hardware exists, not that every SmartTub controller follows the same cloud API sequence.
+
+The assumed cycle is:
 
 **OFF → LOW → HIGH → OFF**
 
@@ -34,7 +36,7 @@ The provisional speed cycle is:
 
 Each step sends one toggle and confirms its expected intermediate state before proceeding. At most two toggles are issued for one target. A new requested target can supersede the earlier one. The worker stops on an unconfirmed step, hardware capability change or ambiguous intermediate write outcome rather than automatically toggling again.
 
-**This sequence still requires physical validation on real two-speed hardware.** Intermediate states can run briefly, so it is not a direct speed-setting API. Do not use an unvalidated speed cycle in unattended automation. This is individual pump speed staging, not multi-pump staging or automatic heater/filtration control.
+**The literal `TWO_SPEED` API capability and cloud toggle sequence still require physical validation on real two-speed hardware.** If the API returns an unrecognised speed capability, the pump remains read-only when its type and state can be parsed. Owners of two-speed SmartTub-connected spas are encouraged to [open a GitHub issue](https://github.com/vantech14/smarttub-enhanced/issues/new) with their spa model/year, reported pump capability and redacted diagnostics if control fails; successful test reports are also welcome. Intermediate states can run briefly, so it is not a direct speed-setting API. Do not use an unvalidated speed cycle in unattended automation. This is individual pump speed staging, not multi-pump staging or automatic heater/filtration control.
 
 ## Circulation pumps
 

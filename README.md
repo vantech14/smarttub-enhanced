@@ -44,11 +44,11 @@ Automatic discovery of installed pumps and their reported capabilities.
 
 - Single-speed pump on/off control.
 - Two-speed pump selection: Off, Low and High.
-- Read-only circulation pump monitoring.
+- Read-only monitoring of circulation pumps and unknown speed capabilities.
 - Intelligent pump command handling.
 - Confirmation of requested pump states.
 
-Two-speed pump control remains provisional pending further physical hardware testing.
+**Two-speed hardware feedback:** Two-speed control uses the documented Off → Low → High → Off switching sequence, with confirmation after each API toggle. This feature has not yet been physically validated against the SmartTub cloud API. If you own a SmartTub-connected two-speed model (for example, Jacuzzi J-235, J-245 or a PowerPro swim spa) and pump control does not work as expected, please [open a GitHub issue](https://github.com/vantech14/smarttub-enhanced/issues/new) with your model/year, reported pump capability and redacted diagnostics. Successful hardware test reports are welcome too. Test while supervising the spa before using speed control in automations.
 
 [Pump control guide](docs/PUMPS.md)
 
