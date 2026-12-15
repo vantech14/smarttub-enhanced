@@ -14,6 +14,7 @@ ERROR_DETAILS_RETRY_INTERVAL = 30
 ERROR_DETAILS_TIMEOUT = 5
 
 POLLING_TIMEOUT = 30
+WRITE_SECONDS = 15.0
 # Maximum age of a cached operational snapshot across failed polls.
 MAX_CACHED_SECONDS = 180
 API_TIMEOUT = 5

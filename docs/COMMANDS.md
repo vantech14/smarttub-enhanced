@@ -18,6 +18,10 @@ The default debounce is 3 seconds (configurable 0–5 seconds). Confirmation is 
 
 Confirmation runs independently of the one-minute operational poll. Revision and guard checks reduce the risk that an older full-status response overwrites a newer targeted confirmation.
 
+If a pump or lighting command times out, two consecutive fresh status polls reporting the expected step can clear `previous_write_unresolved` and unblock settings. The readings must agree, refer to the same equipment and carry a status timestamp at or after the write. Missing, offline, stale or conflicting reports break the sequence. The original failure stays in command history.
+
+Recovery sends no commands. For example, if a two-speed pump reaches Low late during a request for High, recovery stops at Low. Check the actual state before making another selection.
+
 ## Thermostat
 
 Temperature and heat-mode changes use the same debounce and confirmation settings as pumps and lights. The climate entity displays the requested setting as soon as Home Assistant queues it. It sends one absolute configuration PATCH after reading the current setting, then waits for two consecutive matching readings from the same endpoint. The integration prefers `fullStatus` and uses `/status` when `fullStatus` omits the setting.

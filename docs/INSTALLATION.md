@@ -1,4 +1,4 @@
-# Installation, migration and rollback — V1.1.0
+# Installation, migration and rollback
 
 [Back to README](../README.md)
 
@@ -6,7 +6,9 @@ Requires Home Assistant Core 2026.12.0 or later and a compatible SmartTub accoun
 
 ## Testing the development branch
 
-Back up Home Assistant first. For an existing Enhanced 1.1.x installation, download the [development archive](https://github.com/vantech14/smarttub-enhanced/archive/refs/heads/development.zip), replace the complete `/config/custom_components/smarttub_enhanced` directory and restart. Keep the existing configuration entry. Check the loaded version, entity IDs, lighting profiles and history. The hourly hardware option replaces the interval selector. If you roll back to 1.1.5, restore your preferred hardware interval.
+Back up Home Assistant first. For an existing Enhanced 1.1.x or 1.2.x installation, download the [development archive](https://github.com/vantech14/smarttub-enhanced/archive/refs/heads/development.zip), replace the complete `/config/custom_components/smarttub_enhanced` directory and restart. Keep the existing configuration entry. Check entity IDs, lighting profiles and history. Development builds may show the same version as the latest release. Record the commit you tested and review [remaining work](DEVELOPMENT.md#remaining-work).
+
+When upgrading from 1.1.x, the hourly hardware option replaces the interval selector. If you roll back to 1.1.5, restore your preferred hardware interval.
 
 For a new installation or a migration from the built-in integration or Enhanced 1.0.x, follow the instructions below using the development archive in place of the release archive.
 
@@ -16,7 +18,7 @@ For a new installation or a migration from the built-in integration or Enhanced 
 2. Disable the existing SmartTub entry for the same account under Settings → Devices & services. **Do not delete it**: the migration flow can read its settings and history. Disable automations that could operate the spa during migration.
 3. If using the old custom override, keep a copy of its directory outside custom_components for rollback. A separate domain does not remove that old directory automatically.
 
-## Install V1.1.0
+## Install the latest release
 
 New users can add the repository through Home Assistant Marketplace as a custom integration, or install manually. The independent domain avoids overriding the built-in SmartTub integration and is intended to simplify future Marketplace catalogue submission. Default catalogue acceptance is not guaranteed.
 
@@ -24,7 +26,7 @@ For existing V1.0.x users, manual migration is the verified installation approac
 
 ### Manual installation
 
-1. Download the V1.1.0 release archive from [GitHub Releases](https://github.com/vantech14/smarttub-enhanced/releases).
+1. Download and extract the source ZIP from the [latest GitHub release](https://github.com/vantech14/smarttub-enhanced/releases/latest).
 2. Copy the complete `custom_components/smarttub_enhanced` directory, including the API and translations, into `/config/custom_components`.
 3. Restart HA. Under Settings → Devices & services, add **SmartTub Enhanced** and enter the same SmartTub account credentials.
 4. If one matching disabled legacy entry is found, choose whether to copy its settings and history. The default is No; select Yes to import. The source is left untouched. The new entry copies the legacy options and imports available energy/thermal stores into its own namespace, without overwriting an existing destination store.
@@ -39,6 +41,8 @@ The independent domain registers new device and entity registry entries. Disabli
 Standard light, switch, climate and select actions are unchanged. Custom SmartTub actions now use `smarttub_enhanced.set_primary_filtration`, `smarttub_enhanced.set_secondary_filtration`, `smarttub_enhanced.reset_reminder` and `smarttub_enhanced.snooze_reminder`. Update custom action references before re-enabling automations.
 
 Target the corresponding primary or secondary filtration sensor for each filtration action. For reset and snooze, select reminder binary sensors. If an explicitly selected entity is unavailable or incompatible, the action rejects the entire selection before sending any changes.
+
+Use whole numbers for duration (1–24 hours), start hour (0–23), snooze (10–120 days) and reset (30–365 days). Check templates for fractional values and booleans before upgrading.
 
 ## Test and rollback
 

@@ -37,6 +37,34 @@ class LightProfiles(unittest.TestCase):
         self.assertIs(lp.profile_for(opts, "spa1", 1), lp.PROFILES["legacy"])
         self.assertIs(lp.profile_for(opts, "spa2", 2), lp.PROFILES["legacy"])
 
+    def test_malformed_profile_does_not_enable_legacy_modes(self):
+        for profiles in (None, [], {"spa": None}, {"spa": []}):
+            profile = lp.profile_for({lp.OPTION_PROFILES: profiles}, "spa", 1)
+            self.assertFalse(profile.modes)
+        for broken in (None, [], "unknown", {"modes": None}, {"modes": "ON"},
+                       {"modes": [[], {}, None, "UNKNOWN"]}):
+            opts = {lp.OPTION_PROFILES: {"spa": {"1": broken, "2": "j375_exterior"}}}
+            profile = lp.profile_for(opts, "spa", 1)
+            self.assertFalse(profile.modes)
+            self.assertFalse(profile.has_dimming)
+            self.assertIs(lp.profile_for(opts, "spa", 2), lp.PROFILES["j375_exterior"])
+
+    def test_bad_dimming_evidence_keeps_only_known_modes(self):
+        for fields in (
+            {"steps": None, "dimming": "stepped"},
+            {"effect_dimming": None, "dimming": "continuous"},
+            {"dimming_assessment_version": [], "dimming": "continuous"},
+            {"dimming_assessment_version": 3, "brightness_test_mode": [],
+             "effect_dimming": {"RED": {"steps": None, "dimming": "stepped"}}},
+            {"dimming_assessment_version": 3, "effect_dimming": {"RED": []}},
+        ):
+            raw = {"modes": ["RED", {}, "RED"], **fields}
+            opts = {lp.OPTION_PROFILES: {"spa": {"1": raw}}}
+            profile = lp.profile_for(opts, "spa", 1)
+            self.assertEqual(profile.modes, ("RED",))
+            self.assertFalse(profile.has_dimming)
+            self.assertEqual(profile.default_mode, "RED")
+
     def test_on_off(self):
         profile = lp.PROFILES["white_on_off"]
         self.assertEqual(profile.map_intensity(0), 0)

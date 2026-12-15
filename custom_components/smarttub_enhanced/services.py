@@ -6,7 +6,7 @@ from homeassistant.components.binary_sensor import DOMAIN as BINARY_SENSOR_DOMAI
 from homeassistant.components.sensor import DOMAIN as SENSOR_DOMAIN
 from homeassistant.const import ENTITY_MATCH_ALL
 from homeassistant.core import HomeAssistant, ServiceCall, callback
-from homeassistant.exceptions import ServiceNotSupported
+from homeassistant.exceptions import HomeAssistantError, ServiceNotSupported
 from homeassistant.helpers import config_validation as cv, service, target
 from homeassistant.helpers.entity import Entity
 from homeassistant.helpers.entity_platform import DATA_DOMAIN_PLATFORM_ENTITIES
@@ -17,14 +17,34 @@ from .binary_sensor import SmartTubReminder
 from .const import DOMAIN, SmartTubService, SmartTubServiceArgument
 from .sensor import SmartTubPrimaryFiltrationCycle, SmartTubSecondaryFiltrationCycle
 
+
+def _integer(value):
+    """Filtration requires an integer. Booleans are also instances of int."""
+    if type(value) is not int:
+        raise probatio.Invalid("Expected a whole number")
+    return value
+
+
+def _days(value):
+    """Keep whole-valued reminder templates compatible without truncation."""
+    if isinstance(value, str):
+        try:
+            return int(value)
+        except ValueError:
+            raise probatio.Invalid("Expected a whole number of days") from None
+    if isinstance(value, float) and value.is_integer():
+        return int(value)
+    return _integer(value)
+
+
 RESET_REMINDER_SCHEMA: VolDictType = {
     probatio.Required(SmartTubServiceArgument.DAYS): probatio.All(
-        probatio.Coerce(int), probatio.Range(min=30, max=365)
+        _days, probatio.Range(min=30, max=365)
     )
 }
 SNOOZE_REMINDER_SCHEMA: VolDictType = {
     probatio.Required(SmartTubServiceArgument.DAYS): probatio.All(
-        probatio.Coerce(int), probatio.Range(min=10, max=120)
+        _days, probatio.Range(min=10, max=120)
     )
 }
 SET_PRIMARY_FILTRATION_SCHEMA = probatio.All(
@@ -34,10 +54,10 @@ SET_PRIMARY_FILTRATION_SCHEMA = probatio.All(
     cv.make_entity_service_schema(
         {
             probatio.Optional(SmartTubServiceArgument.DURATION): probatio.All(
-                int, probatio.Range(min=1, max=24)
+                _integer, probatio.Range(min=1, max=24)
             ),
             probatio.Optional(SmartTubServiceArgument.START_HOUR): probatio.All(
-                int, probatio.Range(min=0, max=23)
+                _integer, probatio.Range(min=0, max=23)
             ),
         },
     ),
@@ -78,7 +98,12 @@ def async_setup_services(hass: HomeAssistant) -> None:
                             raise ServiceNotSupported(DOMAIN, action, key)
                 return compatible
 
-            await service.batched_entity_service_call(hass, candidates, apply, call)
+            try:
+                await service.batched_entity_service_call(hass, candidates, apply, call)
+            except TimeoutError as err:
+                raise HomeAssistantError(
+                    translation_domain=DOMAIN, translation_key="action_timeout"
+                ) from err
 
         async def apply(entities: list[Entity], call: ServiceCall) -> None:
             for entity in entities:

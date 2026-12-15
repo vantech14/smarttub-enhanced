@@ -65,10 +65,11 @@ class EnergyLedger:
     Replacing a dated record is idempotent and allows signed corrections.
     No earlier consumption or current incomplete day enters the total.
     """
-    def __init__(self, start, factor, daily=None):
+    def __init__(self, start, factor, daily=None, *, next_gap=None):
         self.start = start
         self.factor = factor
         self.daily = dict(daily or {})
+        self.next_gap = next_gap
 
     @classmethod
     def restore(cls, raw, today, factor):
@@ -84,10 +85,21 @@ class EnergyLedger:
             for k, v in values.items()
         ):
             raise ValueError("Invalid stored energy dates or values")
-        return cls(start, factor, values)
+        # This optional search position is independent of the energy records.
+        # Older ledgers and invalid positions start searching at the beginning.
+        try:
+            next_gap = date.fromisoformat(raw["next_gap"])
+        except (KeyError, TypeError, ValueError):
+            next_gap = None
+        if next_gap is not None and not start <= next_gap < today:
+            next_gap = None
+        return cls(start, factor, values, next_gap=next_gap)
 
     def export(self):
-        return {"start": self.start.isoformat(), "factor": self.factor, "daily": dict(self.daily)}
+        data = {"start": self.start.isoformat(), "factor": self.factor, "daily": dict(self.daily)}
+        if self.next_gap is not None:
+            data["next_gap"] = self.next_gap.isoformat()
+        return data
 
     def merge(self, daily, today):
         for key, value in daily.items():
@@ -102,11 +114,15 @@ class EnergyLedger:
         return max(0, (today - self.start).days) - len(self.daily)
 
     def catchup(self, today):
-        """One bounded older gap query, in addition to the rolling 14 days."""
+        """Schedule one older window, rotating even if the vendor omits a day."""
         recent = today - 14 * DAY
-        day = self.start
-        while day < recent:
-            if day.isoformat() not in self.daily:
-                return day, min(day + 31 * DAY, recent)
-            day += DAY
+        cursor = min(self.next_gap or self.start, recent)
+        for day, limit in ((cursor, recent), (self.start, cursor)):
+            while day < limit:
+                if day.isoformat() not in self.daily:
+                    end = min(day + 31 * DAY, recent)
+                    self.next_gap = end if end < recent else None
+                    return day, end
+                day += DAY
+        self.next_gap = None
         return None

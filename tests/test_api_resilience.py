@@ -1,5 +1,7 @@
 """HTTP response handling with a simulated session and no SmartTub requests."""
 
+import asyncio
+import base64
 import json
 from datetime import UTC, datetime, timedelta
 from email.utils import format_datetime
@@ -25,6 +27,11 @@ def response(status, retry=None):
     result.read = AsyncMock(return_value=b"{}")
     result.json = AsyncMock(return_value={})
     return result
+
+
+def id_token(claims):
+    encoded = base64.urlsafe_b64encode(json.dumps(claims).encode()).decode().rstrip("=")
+    return f"header.{encoded}.signature"
 
 
 class Requests(IsolatedAsyncioTestCase):
@@ -80,6 +87,64 @@ class Requests(IsolatedAsyncioTestCase):
                     await self.api.request("GET", path)
                 self.assertGreater(retry.exception.retry_after, 0)
         self.assertEqual(self.session.request.await_count, 4)
+
+    async def test_invalid_sign_in_cannot_corrupt_existing_session(self):
+        login = self.session.post.return_value = response(201)
+        valid = {"access_token": "valid", "id_token": id_token({"custom:account_id": "a"})}
+        login.json.return_value = {"token": valid}
+        await self.api.login("owner", "password")
+        expiry = self.api._token_expires_at
+        for data in (
+            None, [], {}, {"token": []}, {"token": {"access_token": "only"}},
+            *({"token": {**valid, "access_token": value}} for value in (None, "", "a\nb")),
+            *({"token": {**valid, "expires_in": value}} for value in (False, 0, -1, "30", 10**30)),
+            *({"token": {**valid, "id_token": value}} for value in (
+                123, None, "invalid", "a.!!!.c", id_token([]), id_token({}),
+                id_token({"custom:account_id": "bad/id"}), id_token({"custom:account_id": "b"}),
+            )),
+        ):
+            login.json.return_value = data
+            with self.subTest(data=data), self.assertRaises(APIError) as raised:
+                await self.api.login("other", "new-password")
+            self.assertNotIsInstance(raised.exception, LoginFailed)
+            self.assertEqual(self.api.account_id, "a")
+            self.assertEqual(self.api._access_token, "valid")
+            self.assertEqual(self.api._password, "password")
+            self.assertEqual(self.api._token_expires_at, expiry)
+        self.session.request.assert_not_awaited()
+        self.assertNotIn("password", json.dumps(self.api.telemetry.snapshot()))
+
+    async def test_account_identity_required_before_discovery(self):
+        with self.assertRaises(APIError):
+            await self.api.get_account()
+        self.session.request.assert_not_awaited()
+        self.api.account_id = "owner"
+        account = self.session.request.return_value = response(200)
+        for data in (None, [], {}, {"id": "owner"}, {"id": "other", "email": "test@example.com"}):
+            account.json.return_value = data
+            with self.assertRaises(APIError):
+                await self.api.get_account()
+        account.json.return_value = {"id": "owner", "email": "test@example.com"}
+        self.assertEqual((await self.api.get_account()).id, "owner")
+
+    async def test_bounded_login_inventory_and_writes(self):
+        async def stalled(*args, **kwargs):
+            await asyncio.Event().wait()
+
+        login = self.session.post.return_value = response(201)
+        login.json.side_effect = stalled
+        self.session.request.side_effect = stalled
+        with patch("custom_components.smarttub_enhanced.api.api.WRITE_SECONDS", 0.01), \
+             patch("custom_components.smarttub_enhanced.api.api.POLLING_TIMEOUT", 0.01):
+            with self.assertRaises(TimeoutError):
+                await self.api.login("owner", "password")
+            self.session.post.assert_called_once()
+            for method, path in (("GET", "spas?ownerId=a"), ("PATCH", "spas/a/config"),
+                                 ("PATCH", "spas/a/reminders/filter")):
+                self.session.request.reset_mock()
+                with self.assertRaises(TimeoutError):
+                    await self.api.request(method, path)
+                self.session.request.assert_awaited_once()
 
     async def test_authentication_rejection_and_gateway_failure(self):
         for status in (401, 403):

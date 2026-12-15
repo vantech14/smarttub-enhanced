@@ -8,6 +8,8 @@ SmartTub Enhanced is an independent custom integration providing advanced lighti
 
 Designed around the capabilities of your individual spa, the integration provides native Home Assistant entities for monitoring, control and automation.
 
+> **Development branch** · This build contains unreleased changes. See [remaining work and hardware checks](docs/DEVELOPMENT.md#remaining-work) before testing.
+
 <!-- ha-marketplace:exclude-start -->
 ## Installation
 

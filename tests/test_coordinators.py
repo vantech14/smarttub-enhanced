@@ -11,7 +11,7 @@ from unittest.mock import AsyncMock, Mock, patch
 
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
+from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady, HomeAssistantError
 
 from custom_components import smarttub_enhanced as integration
 from custom_components.smarttub_enhanced import (
@@ -32,8 +32,9 @@ from custom_components.smarttub_enhanced.api import (
     SpaStateFull,
 )
 from custom_components.smarttub_enhanced.const import DOMAIN
-from custom_components.smarttub_enhanced.energy import ENERGY_POLL_INTERVAL_MINUTES
-from custom_components.smarttub_enhanced.energy_coordinator import MONTHLY_SECONDS
+from custom_components.smarttub_enhanced.config_flow import SmartTubLightOptionsFlow
+from custom_components.smarttub_enhanced.energy import ENERGY_POLL_INTERVAL_MINUTES, EnergyLedger
+from custom_components.smarttub_enhanced.energy_coordinator import MONTHLY_SECONDS, EnergyMonitor
 from custom_components.smarttub_enhanced.hardware_diagnostics import (
     OPTION_HARDWARE,
     OPTION_HARDWARE_INTERVAL,
@@ -94,6 +95,7 @@ class Coordinators(IsolatedAsyncioTestCase):
         directory = self.enterContext(TemporaryDirectory())
         self.hass = HomeAssistant(directory)
         self.a, self.b = mock_spa("private-first"), mock_spa("private-second")
+        self.profiles = {}
         self.entry = ConfigEntry(
             domain=DOMAIN,
             version=1,
@@ -101,7 +103,7 @@ class Coordinators(IsolatedAsyncioTestCase):
             source="user",
             title="Test",
             data={"email": "private-email", "password": "private-password"},
-            options={"command_debounce_seconds": 0},
+            options={"command_debounce_seconds": 0, "light_profiles": self.profiles},
             unique_id="private-account",
             state=ConfigEntryState.SETUP_IN_PROGRESS,
             discovery_keys=MappingProxyType({}),
@@ -148,6 +150,35 @@ class Coordinators(IsolatedAsyncioTestCase):
     def entity(self, key):
         return self.entities[f"{self.a.id}-{key}"]
 
+    async def test_gap_search_resumes_from_disk_after_failed_window(self):
+        # As in the migration tests, exercise real Store files synchronously.
+        self.hass.async_add_executor_job = AsyncMock(side_effect=lambda fn, *args: fn(*args))
+        today = datetime.now(UTC).date()
+        start = today - timedelta(days=70)
+        later = start + timedelta(days=31)
+        monitor = EnergyMonitor(self.hass, self.entry, self.a)
+        await monitor.store.async_save(EnergyLedger(start, monitor.factor).export())
+        monitor.query = AsyncMock(side_effect=[{}, TimeoutError(), {}])
+        await monitor.update()
+        self.assertEqual(monitor.query.await_count, 3)  # daily, one gap, monthly
+        self.assertEqual(monitor.query.await_args_list[1].args, (start, later))
+
+        restarted = EnergyMonitor(self.hass, self.entry, self.a)
+        restarted.query = AsyncMock(side_effect=[{}, {later.isoformat(): 2.5}, {}])
+        values = await restarted.update()
+        self.assertEqual(restarted.query.await_count, 3)
+        self.assertEqual(restarted.query.await_args_list[1].args[0], later)
+        self.assertEqual(values["energy_cumulative"], 2.5)
+        self.assertNotIn(start.isoformat(), restarted.ledger.daily)
+        self.assertIsNone(values["energy_last_14_days"])
+
+    async def test_stalled_inventory_retries_setup_before_registering_devices(self):
+        self.controller.login.return_value.get_spas.side_effect = asyncio.Event().wait
+        with patch.object(controller, "POLLING_TIMEOUT", 0.01), self.assertRaises(ConfigEntryNotReady):
+            await self.controller.async_setup_entry(self.entry)
+        self.controller.async_register_devices.assert_not_called()
+        self.assertFalse(self.controller.coordinators)
+
     async def test_nominal_schedule_and_ids(self):
         await self.setup_spas()
         self.assertEqual(self.op.update_interval, timedelta(seconds=60))
@@ -170,6 +201,36 @@ class Coordinators(IsolatedAsyncioTestCase):
         self.a.get_lights.assert_not_awaited()
         self.a.get_pumps.assert_not_awaited()
         self.a.get_debug_status.assert_not_awaited()
+
+    async def test_late_pump_confirmation_reopens_settings_without_writing(self):
+        await self.setup_spas()
+        manager = self.controller.commands[self.a.id]
+        manager.confirmation = 0.03
+        manager.submit("pumps", 1, True)
+        await manager._tasks["pumps"]
+        manager._guard_until["pumps"] = 0
+        blocked = SmartTubLightOptionsFlow._reload_blocked
+        self.assertTrue(blocked(self.controller))
+        status = self.a.get_status_full.return_value
+        status.pumps[0].state = status.pumps[0].PumpState.HIGH
+        status.properties["lastUpdated"] = datetime.now(UTC).isoformat()
+        await self.op.async_refresh()
+        self.a.get_status_full.side_effect = TimeoutError
+        await self.op.async_refresh()
+        self.a.get_status_full.side_effect = None
+        await self.op.async_refresh()
+        self.assertTrue(blocked(self.controller))
+        for online in (False, True):
+            status.properties["online"] = online
+            status.properties["lastUpdated"] = datetime.now(UTC).isoformat()
+            await self.op.async_refresh()
+            self.assertTrue(blocked(self.controller))
+        status.properties["lastUpdated"] = datetime.now(UTC).isoformat()
+        await self.op.async_refresh()
+        self.assertFalse(blocked(self.controller))
+        self.assertTrue(self.entity("pump-1").is_on)
+        self.a.request.assert_awaited_once_with("POST", "pumps/1/toggle")
+        self.assertEqual(self.a.get_pumps.await_count, 2)
 
     async def test_manual_isolation_and_recovery(self):
         await self.setup_spas()
@@ -214,6 +275,32 @@ class Coordinators(IsolatedAsyncioTestCase):
         self.assertTrue(self.entity("reminder-filter").available)
         await self.reminders.async_refresh()
         await self.op.async_refresh()
+
+    async def test_broken_profile_allows_off_diagnostics_and_recommissioning(self):
+        self.hass.config_entries = Mock()
+        self.hass.config_entries.async_get_known_entry.return_value = self.entry
+        stored = {self.a.id: None, self.b.id: {"1": "j375_exterior"}}
+        self.profiles.update(stored)
+        await self.setup_spas()
+        zone = self.entity("light-1")
+        with self.assertRaises(HomeAssistantError):
+            await zone.async_turn_on()
+        with patch.object(zone.commands, "submit") as submit:
+            await zone.async_turn_off()
+            submit.assert_called_once()
+        report = await diagnostics.async_get_config_entry_diagnostics(self.hass, self.entry)
+        self.assertEqual(report["spas"][0]["lighting_commissioning"]["profiles"], {})
+        flow = SmartTubLightOptionsFlow()
+        flow.hass = self.hass
+        flow.handler = self.entry.entry_id
+        await flow.async_step_lighting()
+        result = await flow.async_step_select_zones({"selection": "0"})
+        self.addAsyncCleanup(flow._session.close, cleanup=False)
+        self.assertEqual(result["step_id"], "start")
+        self.assertEqual(flow._profiles[self.a.id]["1"], {"modes": []})
+        self.assertEqual(flow._profiles[self.b.id], {"1": "j375_exterior"})
+        self.assertIsNone(stored[self.a.id])
+        self.a.request.assert_not_awaited()
 
     async def test_inventory_arrival_disappearance_and_recovery(self):
         status = self.a.get_status_full.return_value

@@ -10,6 +10,7 @@ import re
 from typing import List
 from time import monotonic
 
+from ..const import POLLING_TIMEOUT, WRITE_SECONDS
 from ..pump_model import pump_kind
 from ..thermal_tracking import stamp, valid_temperature
 from ..telemetry import endpoint_label, error_label
@@ -117,6 +118,42 @@ class SmartTub:
             self._retry_until[resource] = (until, status)
         raise APIError("SmartTub request failed", status=status, retry_after=delay)
 
+    def _accept_token(self, data):
+        """Validate the whole sign-in response before replacing session state."""
+        token = data.get("token") if isinstance(data, dict) else None
+        if not isinstance(token, dict):
+            raise APIError("Missing SmartTub token")
+        access = token.get("access_token")
+        identity = token.get("id_token")
+        lifetime = token.get("expires_in", 86400)
+        if (
+            not isinstance(access, str) or not re.fullmatch(r"[!-~]+", access)
+            or not isinstance(identity, str)
+            or type(lifetime) not in (int, float) or lifetime <= 0
+        ):
+            raise APIError("Invalid SmartTub token")
+        try:
+            # The ID token supplies the account path. The server authenticates
+            # the subsequent request using the separate bearer token.
+            header, payload, signature = identity.split(".")
+            if not header or not signature:
+                raise ValueError
+            padded = payload + "=" * (-len(payload) % 4)
+            claims = json.loads(base64.b64decode(padded, altchars=b"-_", validate=True))
+            expires_at = datetime.datetime.now() + datetime.timedelta(seconds=lifetime)
+        except (ValueError, OverflowError):
+            raise APIError("Invalid SmartTub token data") from None
+        account_id = claims.get("custom:account_id") if isinstance(claims, dict) else None
+        if not _valid_resource_id(account_id) or (
+            self.account_id is not None and str(account_id) != self.account_id
+        ):
+            raise APIError("Missing or mismatched SmartTub account")
+        self.account_id = str(account_id)
+        self._access_token = access
+        self._id_token = identity
+        self._refresh_token = token.get("refresh_token")
+        self._token_expires_at = expires_at
+
     async def login(self, username: str, password: str) -> None:
         """Authenticate to SmartTub.
 
@@ -136,7 +173,7 @@ class SmartTub:
         status = None
         outcome = "interrupted"
         try:
-            async with self._session.post(
+            async with asyncio.timeout(WRITE_SECONDS), self._session.post(
                 self.AUTH_URL, json=body, headers=headers
             ) as response:
                 status = response.status
@@ -145,37 +182,11 @@ class SmartTub:
                     raise APIError("Unexpected authentication response", status=status)
                 try:
                     data = await response.json()
-                    token_data = data["token"]
-                    self._access_token = token_data["access_token"]
-                    self._refresh_token = token_data.get("refresh_token")
-                    self._id_token = token_data.get("id_token")
-    
-                    # Extract account_id from ID token
-                    if self._id_token:
-                        parts = self._id_token.split(".")
-                        if len(parts) > 1:
-                            payload_b64 = parts[1]
-                            # Fix Base64 padding
-                            padded = payload_b64 + "=" * (-len(payload_b64) % 4)
-                            decoded_bytes = base64.b64decode(padded)
-                            jwt_data = json.loads(decoded_bytes)
-                            self.account_id = jwt_data.get("custom:account_id")
-    
-                    expires_in = token_data.get("expires_in", 86400)
-                    self._token_expires_at = datetime.datetime.now() + datetime.timedelta(
-                        seconds=expires_in
-                    )
-    
-                    # Store credentials for re-authentication when token expires
-                    self._username = username
-                    self._password = password
-    
-                    logger.debug("SmartTub login successful")
-    
-                except (KeyError, TypeError, ValueError, OverflowError) as exc:
-                    raise APIError(
-                        "Login successful but response format was unexpected"
-                    ) from exc
+                except ValueError:
+                    raise APIError("Invalid SmartTub sign-in response") from None
+                self._accept_token(data)
+                self._username = username
+                self._password = password
             outcome = "success"
         except Exception as err:
             outcome = error_label(err)
@@ -191,7 +202,7 @@ class SmartTub:
     async def _require_login(self):
         """Ensure we have a valid access token, re-authenticating if needed."""
         if not self._access_token:
-            raise RuntimeError("not logged in")
+            raise APIError("Missing SmartTub session")
         if self._token_expires_at and datetime.datetime.now() > self._token_expires_at:
             async with self._login_lock:
                 if datetime.datetime.now() <= self._token_expires_at:
@@ -207,6 +218,12 @@ class SmartTub:
         This is used by resource objects associated with this API object
         """
 
+        # Include waiting for reauthentication and reading the response body.
+        # Shorter deadlines in the command manager and polling still take priority.
+        async with asyncio.timeout(POLLING_TIMEOUT if method == "GET" else WRITE_SECONDS):
+            return await self._request(method, path, body)
+
+    async def _request(self, method, path, body):
         # Share a cooldown across reads and writes to the same resource,
         # including commands, commissioning and optional coordinators.
         resource = tuple(path.split("?", 1)[0].split("/")[:3])
@@ -223,7 +240,10 @@ class SmartTub:
             status = r.status
             async with r:
                 self._check_response(resource, r)
-                ret = await r.json() if await r.read() else None
+                try:
+                    ret = await r.json() if await r.read() else None
+                except ValueError:
+                    raise APIError("Invalid SmartTub response") from None
             outcome = "success"
             logger.debug("%s %s successful", method, endpoint_label(method, path))
             return ret
@@ -237,8 +257,17 @@ class SmartTub:
     async def get_account(self) -> "Account":
         """Retrieve the SmartTub account of the authenticated user"""
 
-        j = await self.request("GET", f"accounts/{self.account_id}")
-        account = Account(self, **j)
+        if not _valid_resource_id(self.account_id):
+            raise APIError("Missing SmartTub account")
+        data = await self.request("GET", f"accounts/{self.account_id}")
+        if (
+            not isinstance(data, dict)
+            or not _valid_resource_id(data.get("id"))
+            or str(data["id"]) != self.account_id
+            or not isinstance(data.get("email"), str) or not data["email"].strip()
+        ):
+            raise APIError("Incomplete or mismatched SmartTub account")
+        account = Account(self, **data)
         logger.debug("SmartTub account retrieved")
 
         return account

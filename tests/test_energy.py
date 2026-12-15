@@ -82,6 +82,37 @@ class EnergyTests(unittest.TestCase):
         self.assertEqual(result["energy_last_month"], 70)
         self.assertEqual(result["energy_this_year"], 5)
 
+    def test_missing_day_does_not_starve_later_windows_after_restart(self):
+        start = self.today - 90 * energy.DAY
+        ledger = energy.EnergyLedger(start, 22)
+        first = ledger.catchup(self.today)
+        self.assertEqual(first, (start, start + 31 * energy.DAY))
+        # The oldest day is absent, but all its neighbours were reported.
+        ledger.merge({(start + i * energy.DAY).isoformat(): 1 for i in range(1, 31)}, self.today)
+        ledger = energy.EnergyLedger.restore(ledger.export(), self.today, 22)
+        for offset, limit in ((31, 62), (62, 76)):
+            self.assertEqual(ledger.catchup(self.today),
+                             (start + offset * energy.DAY, start + limit * energy.DAY))
+            ledger.merge({(start + i * energy.DAY).isoformat(): 1 for i in range(offset, limit)}, self.today)
+        self.assertEqual(ledger.catchup(self.today), first)
+        self.assertNotIn(start.isoformat(), ledger.daily)
+        self.assertEqual(ledger.total, 75)
+        for _ in range(2):
+            ledger.merge({start.isoformat(): 3}, self.today)
+        self.assertEqual(ledger.total, 78)
+        self.assertIsNone(ledger.catchup(self.today))
+        self.assertNotIn("next_gap", ledger.export())
+
+    def test_empty_history_window_advances_without_fabricating_energy(self):
+        start = self.today - 60 * energy.DAY
+        raw = {"factor": 22, "start": start.isoformat(), "daily": {}}
+        for value in (None, "bad", "2001-02-03", self.today.isoformat()):
+            ledger = energy.EnergyLedger.restore({**raw, "next_gap": value}, self.today, 22)
+            self.assertEqual(ledger.catchup(self.today)[0], start)
+            ledger = energy.EnergyLedger.restore(ledger.export(), self.today, 22)
+            self.assertEqual(ledger.catchup(self.today)[0], start + 31 * energy.DAY)
+            self.assertEqual(ledger.missing(self.today), 60)
+
     def test_fixed_energy_settings(self):
         self.assertEqual(energy.ENERGY_CONVERSION_FACTOR, 22)
         self.assertEqual(energy.ENERGY_POLL_INTERVAL_MINUTES, 60)

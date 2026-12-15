@@ -21,6 +21,8 @@ Daily summaries cover completed UTC days only. The current-day sensor is removed
 
 The energyUsage endpoint is separate from operational fullStatus. The daily query is scheduled hourly and monthly history approximately every six hours; startup, errors and gap recovery can produce additional requests. Energy requests reuse the authenticated session. No user-adjustable conversion factor or polling interval is offered.
 
+Each hourly refresh can request one additional window of up to 31 days for gaps older than the rolling 14 days. The ledger saves where to search next, even when a window returns no readings. The search wraps back to earlier gaps after checking later dates. A missing day stays unknown until the API supplies it, and a repeated reading for the same date replaces the previous value.
+
 The fixed conversion factor is 22, empirically matching daily and monthly app values on the development J-375. App estimates are based on 240 V and UTC periods. Other models/regions require validation. These are estimates, not utility meter readings. Missing days are not zero; a rolling total is unknown unless all necessary daily records are present.
 
 ## Home Assistant Energy Dashboard

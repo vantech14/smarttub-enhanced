@@ -69,9 +69,18 @@ class EffectDimming:
         return percent
 
 
+def _steps(raw):
+    values = raw.get("steps")
+    if not isinstance(values, (list, tuple)):
+        return ()
+    return tuple(sorted({x for x in values if type(x) is int and 1 <= x <= 100}))
+
+
 def parse_assessment(raw):
+    if not isinstance(raw, dict):
+        return EffectDimming()
     kind = raw.get("dimming", "unverified")
-    steps = tuple(sorted(set(x for x in raw.get("steps", []) if type(x) is int and 1 <= x <= 100)))
+    steps = _steps(raw)
     low, high = raw.get("minimum", 1), raw.get("maximum", 100)
     if kind == "stepped" and len(steps) < 2:
         kind = "unverified"
@@ -83,7 +92,7 @@ def parse_assessment(raw):
     return EffectDimming(kind, steps if kind == "stepped" else (),
                          low if kind == "restricted" else 1,
                          high if kind == "restricted" else 100,
-                         "mode_only" if raw.get("activation") == "mode_only" and raw.get("activation_verified") else "combined",
+                         "mode_only" if raw.get("activation") == "mode_only" and raw.get("activation_verified") is True else "combined",
                          level if type(level) is int and 1 <= level <= 100 else None)
 
 
@@ -150,28 +159,46 @@ PROFILES = {
 }
 
 
+INVALID_PROFILE = LightProfile("Recommission this zone", (), "", "on_off", effects=False)
+
+
+def saved_profiles(options, spa_id):
+    """Distinguish a new spa with no profiles from an unreadable profile map."""
+    profiles = options.get(OPTION_PROFILES, {})
+    zones = profiles.get(str(spa_id), {}) if isinstance(profiles, dict) else None
+    return zones if isinstance(zones, dict) else None
+
+
 def profile_for(options, spa_id, zone):
     """Explicit per-spa/per-zone selection; never guess capability from zone ID."""
-    profiles = options.get(OPTION_PROFILES, {})
-    selected = profiles.get(str(spa_id), {}).get(str(zone), "legacy")
+    zones = saved_profiles(options, spa_id)
+    if zones is None:
+        return INVALID_PROFILE
+    selected = zones.get(str(zone), "legacy")
     if isinstance(selected, dict):
-        modes = tuple(dict.fromkeys(mode for mode in selected.get("modes", [])
-                                    if mode in COMMISSIONED_MODES))
+        raw_modes = selected.get("modes")
+        if not isinstance(raw_modes, (list, tuple)):
+            return INVALID_PROFILE
+        modes = tuple(dict.fromkeys(mode for mode in raw_modes if mode in COMMISSIONED_MODES))
         default = selected.get("default_mode")
         if default not in modes:
             default = modes[0] if modes else ""
         dimming = selected.get("dimming", "on_off")
-        steps = tuple(sorted(set(x for x in selected.get("steps", [])
-                                 if type(x) is int and 1 <= x <= 100)))
+        steps = _steps(selected)
         if dimming not in ("continuous", "stepped", "mode_only", "on_off", "experimental") or (dimming == "stepped" and len(steps) < 2):
             dimming, steps = "on_off", ()
         if dimming != "stepped":
             steps = ()
+        assessments = selected.get("effect_dimming", {})
+        version = selected.get("dimming_assessment_version", 0)
+        reference = selected.get("brightness_test_mode")
+        if reference not in modes or reference in DYNAMIC_EFFECTS:
+            reference = None
+        if not isinstance(assessments, dict) or type(version) is not int or version not in (0, 1, 2, 3):
+            assessments, dimming, steps, version = {}, "on_off", (), 0
         return LightProfile("Commissioned", modes, default, dimming, steps,
                             selected.get("colour_changing") is not False
                             and any(mode != "ON" for mode in modes),
-                            tuple((mode, parse_assessment(raw)) for mode, raw in selected.get("effect_dimming", {}).items()
-                                  if mode in modes and isinstance(raw, dict)),
-                            selected.get("dimming_assessment_version", 0),
-                            selected.get("brightness_test_mode"))
-    return PROFILES.get(selected, PROFILES["legacy"])
+                            tuple((mode, parse_assessment(raw)) for mode, raw in assessments.items()
+                                  if mode in modes), version, reference)
+    return PROFILES.get(selected, INVALID_PROFILE) if isinstance(selected, str) else INVALID_PROFILE

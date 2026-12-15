@@ -85,7 +85,9 @@ class SmartTubController:
             )
             if any(old.disabled_by is None for old in matching_legacy_entries(self._hass, self._account.id)):
                 raise ConfigEntryNotReady("Disable the previous SmartTub integration for this account")
-            self.spas = await self._account.get_spas()
+            # Bound the whole inventory, including all pages and detail reads.
+            async with asyncio.timeout(POLLING_TIMEOUT):
+                self.spas = await self._account.get_spas()
         except LoginFailed as ex:
             raise ConfigEntryAuthFailed from ex
         except (APIError, TimeoutError, client_exceptions.ClientError) as err:
@@ -203,6 +205,8 @@ class SmartTubController:
             if monitor:
                 monitor.disconnect()
             freshness.unavailable()
+            if manager := self.commands.get(spa.id):
+                manager.reset_poll_recovery()
             if isinstance(err, (LoginFailed, ConfigEntryAuthFailed)):
                 raise ConfigEntryAuthFailed from err
             raise UpdateFailed(
@@ -289,12 +293,17 @@ class SmartTubController:
         if manager is not None and freshness.suspect_snapshot:
             # Do not resolve an ambiguous setting or replace newer targeted
             # evidence with a known older or suspected cached snapshot.
+            manager.reset_poll_recovery()
             pumps = dict(manager.confirmed[ATTR_PUMPS])
             lights = dict(manager.confirmed[ATTR_LIGHTS])
         elif manager is not None:
             await manager.async_observe_config(full_status, revision)
-            pumps = manager.observe_full(ATTR_PUMPS, pumps, revision)
-            lights = manager.observe_full(ATTR_LIGHTS, lights, revision)
+            observed_at = (
+                freshness.status_at
+                if freshness.stale is False and freshness.online is not False else None
+            )
+            pumps = manager.observe_full(ATTR_PUMPS, pumps, revision, observed_at=observed_at)
+            lights = manager.observe_full(ATTR_LIGHTS, lights, revision, observed_at=observed_at)
         return {
             ATTR_STATUS: full_status,
             ATTR_PUMPS: pumps,
@@ -321,5 +330,6 @@ class SmartTubController:
 
         api = SmartTub(async_get_clientsession(self._hass), telemetry=self.api_telemetry)
 
-        await api.login(email, password)
-        return await api.get_account()
+        async with asyncio.timeout(POLLING_TIMEOUT):
+            await api.login(email, password)
+            return await api.get_account()

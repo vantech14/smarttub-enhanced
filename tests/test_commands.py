@@ -3,6 +3,7 @@
 Run: python -m unittest discover -s tests -p test_commands.py
 """
 import asyncio
+from datetime import UTC, datetime, timedelta
 from enum import Enum
 import importlib.util
 from pathlib import Path
@@ -188,6 +189,28 @@ class Commands(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.spa.get_pumps.await_count, 2)
         self.assertEqual(self.manager.results["pumps:P1"], "unexpected_readback")
         self.assertEqual(self.manager.unresolved_commands, ["pumps:P1"])
+
+    async def test_late_light_readback_requires_two_matching_polls(self):
+        self.manager.confirmation = 0.03
+        self.manager.submit("lights", 1, (Mode.RED, 100), light_method="mode_only")
+        await self.finish()
+        self.manager._guard_until["lights"] = 0
+        self.assertEqual(self.manager.unresolved_commands, ["lights:1"])
+        async def poll(mode, intensity):
+            self.spa.light = mode, intensity
+            light, = await self.spa.get_lights()
+            self.manager.observe_full("lights", {1: light}, self.manager.snapshot(),
+                                      observed_at=datetime.now(UTC))
+
+        await poll(Mode.RED, 80)
+        await poll(Mode.BLUE, 80)
+        await poll(Mode.RED, 80)
+        await poll(Mode.RED, 60)
+        self.assertEqual(self.manager.unresolved_commands, ["lights:1"])
+        await poll(Mode.RED, 60)
+        self.assertEqual(self.manager.unresolved_commands, [])
+        self.assertEqual(self.manager.history[-1]["result"], "confirmation_timeout")
+        self.assertEqual(len(self.spa.writes), 1)
 
     async def test_uncertain_write_not_retried(self):
         self.spa.fail_write = True
@@ -458,6 +481,34 @@ class SpeedTests(unittest.IsolatedAsyncioTestCase):
 
     async def finish(self):
         await asyncio.gather(*self.manager._tasks.values())
+
+    async def test_late_intermediate_confirmation_never_resumes_a_sequence(self):
+        self.spa.unexpected = True
+        self.manager.submit("pumps", "P1", "HIGH")
+        await self.finish()
+        self.manager._guard_until["pumps"] = 0
+        now = datetime.now(UTC)
+        low = self.spa.pump("LOW")
+        changed = self.spa.pump("LOW")
+        changed.type.name = "BLOWER"
+
+        def poll(item, at=now):
+            self.manager.observe_full("pumps", {"P1": item} if item else {},
+                                      self.manager.snapshot(), observed_at=at)
+
+        for invalid in (self.spa.pump("HIGH"), changed, None):
+            poll(low)
+            poll(invalid)
+        poll(low)
+        poll(low, now - timedelta(minutes=1))
+        poll(low)
+        self.assertEqual(self.manager.unresolved_commands, ["pumps:P1"])
+        poll(low)
+        self.assertEqual(self.manager.unresolved_commands, [])
+        self.assertEqual(self.manager.displayed("pumps", "P1"), "LOW")
+        self.assertEqual(self.manager.results["pumps:P1"], "unexpected_readback")
+        self.assertEqual(len(self.spa.writes), 1)
+        self.assertEqual(self.manager.pending_count, 0)
 
     async def test_two_confirmed_steps(self):
         self.manager.submit("pumps", "P1", "HIGH")

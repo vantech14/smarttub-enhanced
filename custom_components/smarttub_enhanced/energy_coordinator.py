@@ -59,7 +59,9 @@ class EnergyMonitor:
                 self.ledger = ledger
             # Make a copy until the persistent save has completed. A cancelled
             # refresh cannot publish an uncommitted cumulative total.
-            ledger = EnergyLedger(self.ledger.start, self.factor, self.ledger.daily)
+            ledger = EnergyLedger(
+                self.ledger.start, self.factor, self.ledger.daily, next_gap=self.ledger.next_gap
+            )
             daily = await self.query(today - 14 * DAY, today + DAY)
             ledger.merge(daily, today)
             older = ledger.catchup(today)
@@ -69,7 +71,7 @@ class EnergyMonitor:
                     ledger.merge(await self.query(*older), today)
                 except Exception as err:
                     _LOGGER.debug("Older SmartTub energy gap unavailable: %s", error_label(err))
-            if ledger.daily != self.ledger.daily:
+            if ledger.daily != self.ledger.daily or ledger.next_gap != self.ledger.next_gap:
                 await self.store.async_save(ledger.export())
             self.ledger = ledger
             self.daily, self.daily_at = daily, datetime.now(timezone.utc)

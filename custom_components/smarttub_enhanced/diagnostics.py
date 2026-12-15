@@ -6,7 +6,7 @@ from homeassistant.core import HomeAssistant
 
 from .const import ATTR_ERRORS, ATTR_REMINDERS, ATTR_STATUS, SCAN_INTERVAL
 from .controller import SmartTubConfigEntry
-from .light_profiles import OPTION_PROFILES
+from .light_profiles import saved_profiles
 
 # Only known operational fields. Do not export raw vendor payloads, identifying
 # device/network metadata, arbitrary URLs, credentials or account configuration.
@@ -139,7 +139,7 @@ def _spa_diagnostics(entry, spa_id):
         },
         "lighting_commissioning": {
             "active": commands.commissioning is not None,
-            "profiles": entry.options.get(OPTION_PROFILES, {}).get(str(spa_id), {}),
+            "profiles": saved_profiles(entry.options, spa_id) or {},
         },
         "reminders": [
             {

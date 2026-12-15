@@ -8,6 +8,8 @@ Commissioning creates zone-specific profiles instead of assuming a model has a f
 
 ## After commissioning
 
+If a saved zone profile is unreadable, you can still turn that zone off and recommission it. Missing dimming evidence limits brightness control. Other zones keep their valid profiles. The wizard writes replacement settings only when you save.
+
 Verified colours and effects appear in the native effect selector. White-only profiles have no effects selector. This integration does not provide arbitrary RGB or colour-temperature sliders.
 
 | Profile | Brightness handling |

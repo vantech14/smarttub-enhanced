@@ -16,7 +16,7 @@ from homeassistant.const import CONF_EMAIL, CONF_PASSWORD
 
 from .const import DOMAIN
 from .migration import LEGACY_ENTRY_ID, matching_legacy_entries
-from .light_profiles import OPTION_PROFILES
+from .light_profiles import OPTION_PROFILES, saved_profiles
 from .command_manager import OPTION_DEBOUNCE, OPTION_CONFIRM, DEBOUNCE_SECONDS, CONFIRM_SECONDS
 from .commissioning import (
     CommissioningSession, DYNAMIC_MODES, build_profile,
@@ -293,10 +293,18 @@ class SmartTubLightOptionsFlow(OptionsFlowWithReload):
         self._session = CommissioningSession(manager, [light.zone for light in all_lights])
         if not self._session.acquire():
             return self.async_abort(reason="commands_pending")
-        self._profiles = {
-            spa_id: dict(profiles)
-            for spa_id, profiles in self.config_entry.options.get(OPTION_PROFILES, {}).items()
-        }
+        options = self.config_entry.options
+        stored = options.get(OPTION_PROFILES, {})
+        self._profiles = dict(stored) if isinstance(stored, dict) else {}
+        for spa_id, commands in controller.commands.items():
+            zones = saved_profiles(options, spa_id)
+            if zones is None:
+                # Repairing one zone must not enable legacy controls on its siblings.
+                self._profiles[str(spa_id)] = {
+                    str(zone): {"modes": []} for zone in commands.confirmed["lights"]
+                }
+            elif spa_id == spa.id:
+                self._profiles[str(spa_id)] = dict(zones)
         self._index = 0
         return await self.async_step_start()
 

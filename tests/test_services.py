@@ -9,7 +9,7 @@ import probatio
 import yaml
 
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ServiceNotSupported, ServiceValidationError
+from homeassistant.exceptions import HomeAssistantError, ServiceNotSupported, ServiceValidationError
 from homeassistant.helpers import target
 from homeassistant.helpers.entity_platform import DATA_DOMAIN_PLATFORM_ENTITIES
 from homeassistant.helpers.selector import TargetSelector
@@ -141,12 +141,39 @@ class ServiceTests(IsolatedAsyncioTestCase):
             "PATCH", "config", {"secondaryFiltrationConfig": "AWAY"}
         )
 
+    async def test_timed_out_action_is_not_repeated(self):
+        self.spa.request.side_effect = TimeoutError
+        for action, entity, fields in (
+            ("reset_reminder", "binary_sensor.reminder", {"days": 30}),
+            ("set_primary_filtration", "sensor.primary", {"duration": 5}),
+        ):
+            self.spa.request.reset_mock()
+            with self.assertRaises(HomeAssistantError) as raised:
+                await self.call(action, entity, **fields)
+            self.assertEqual(raised.exception.translation_key, "action_timeout")
+            self.spa.request.assert_awaited_once()
+
+    async def test_whole_reminder_templates_still_send_integers(self):
+        for value in ("30", 30.0, 365):
+            await self.call("reset_reminder", "binary_sensor.reminder", days=value)
+            days = self.spa.request.await_args.args[2]["remainingDuration"]
+            self.assertIs(type(days), int)
+            self.assertEqual(days, int(value))
+
     async def test_invalid_fields_rejected_before_dispatch(self):
         for action, entity_id, fields in (
             ("set_primary_filtration", "sensor.primary", {}),
             ("set_primary_filtration", "sensor.primary", {"start_hour": 24}),
+            ("set_primary_filtration", "sensor.primary", {"start_hour": False}),
+            ("set_primary_filtration", "sensor.primary", {"duration": True}),
+            ("set_primary_filtration", "sensor.primary", {"duration": 1.5}),
             ("set_secondary_filtration", "sensor.secondary", {"mode": "unsupported"}),
             ("snooze_reminder", "binary_sensor.reminder", {"days": 9}),
+            ("snooze_reminder", "binary_sensor.reminder", {"days": 10.7}),
+            ("reset_reminder", "binary_sensor.reminder", {"days": 30.9}),
+            ("reset_reminder", "binary_sensor.reminder", {"days": "30.9"}),
+            ("reset_reminder", "binary_sensor.reminder", {"days": float("inf")}),
+            ("reset_reminder", "binary_sensor.reminder", {"days": True}),
             ("reset_reminder", "binary_sensor.reminder", {"days": 366}),
         ):
             with self.assertRaises(probatio.Invalid):

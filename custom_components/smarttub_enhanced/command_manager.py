@@ -10,13 +10,12 @@ import math
 from time import monotonic
 from typing import Any
 
-from .const import DEFAULT_MAX_TEMP, DEFAULT_MIN_TEMP
+from .const import DEFAULT_MAX_TEMP, DEFAULT_MIN_TEMP, WRITE_SECONDS
 from .pump_model import next_speed, pump_kind
 
 _LOGGER = logging.getLogger(__name__)
 POLL_SECONDS = 1.0
 CONFIRM_SECONDS = 30.0
-WRITE_SECONDS = 15.0
 READ_SECONDS = 5.0
 DEBOUNCE_SECONDS = 3.0
 OPTION_DEBOUNCE = "command_debounce_seconds"
@@ -50,6 +49,8 @@ class Request:
     light_method: str = "combined"
     pump_identity: tuple[str, str] | None = None
     pump_start: str | None = None
+    write_started_at: datetime | None = None
+    poll_match: Any = None
 
     def matches_pump(self, pump) -> bool:
         """A queued toggle must still refer to the same type and capability."""
@@ -107,11 +108,44 @@ class CommandManager:
             and monotonic() >= self._guard_until[kind]
         )
 
-    def observe_full(self, kind, values, revision):
+    def reset_poll_recovery(self):
+        """A failed or suspect poll breaks consecutive recovery evidence."""
+        self._config_recovery.clear()
+        for kind in ("pumps", "lights"):
+            for step in self._uncertain[kind].values():
+                step.poll_match = None
+
+    def observe_full(self, kind, values, revision, *, observed_at=None):
         """Replace the inventory only when a full snapshot is safe to accept."""
         if self._accept_full(kind, revision):
             self.confirmed[kind] = dict(values)
+            self._reconcile_equipment(kind, observed_at)
+        else:
+            for step in self._uncertain[kind].values():
+                step.poll_match = None
         return dict(self.confirmed[kind])
+
+    def _reconcile_equipment(self, kind, observed_at):
+        """Resolve only the outstanding step. Never resume a staged command."""
+        unresolved = self._uncertain[kind]
+        for key, step in list(unresolved.items()):
+            item = self.confirmed[kind].get(key)
+            if (
+                observed_at is None or step.write_started_at is None
+                or observed_at < step.write_started_at
+                or (kind == "pumps" and not step.matches_pump(item))
+                or not self._matches(kind, step)
+            ):
+                step.poll_match = None
+                continue
+            actual = self._state(kind, item)
+            if step.poll_match != actual:
+                step.poll_match = actual
+                continue
+            if kind == "pumps":
+                self._last_pump_targets[key] = step.target
+            # Preserve the original command result and history for diagnostics.
+            del unresolved[key]
 
     async def async_observe_config(self, state, revision) -> None:
         """Refresh thermostat settings and reconcile ambiguous writes during polling."""
@@ -446,6 +480,7 @@ class CommandManager:
         except Exception as err:
             return "preflight_failed", self._error_label(err)
         if unresolved is not None:
+            unresolved.poll_match = None
             # A new explicit request is not permission to blindly repeat an
             # ambiguous earlier write. Establish its expected state first.
             # Light writes are absolute, so an explicit new request may recover
@@ -486,6 +521,7 @@ class CommandManager:
         kind = "pumps"
         write_error = None
         began = monotonic()
+        request.write_started_at = datetime.now(UTC)
         try:
             async with asyncio.timeout(WRITE_SECONDS):
                 await self.spa.request("POST", f"pumps/{request.key}/toggle")
@@ -624,13 +660,15 @@ class CommandManager:
         """One absolute write followed by two matching readings, never a toggle."""
         kind = "lights"
         detail = self.details[f"{kind}:{parent.key}"]
-        step = Request(parent.key, target, parent.ready)
+        step = Request(parent.key, target, parent.ready,
+                       light_method="mode_only" if mode_only else "combined")
         mode, intensity = target
         body = {"mode": mode.name} if omit_intensity else {"mode": mode.name, "intensity": intensity}
         detail["stage"] = stage
         self._notify()
         write_error = None
         began = monotonic()
+        step.write_started_at = datetime.now(UTC)
         try:
             async with asyncio.timeout(WRITE_SECONDS):
                 await self.spa.request("PATCH", f"lights/{parent.key}", body)
@@ -713,6 +751,7 @@ class CommandManager:
             )
             write_error = None
             began = monotonic()
+            step.write_started_at = datetime.now(UTC)
             try:
                 async with asyncio.timeout(WRITE_SECONDS):
                     await self.spa.request("POST", f"pumps/{request.key}/toggle")

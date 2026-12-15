@@ -387,6 +387,9 @@
     }
   },
   "exceptions": {
+    "action_timeout": {
+      "message": "SmartTub did not respond in time. Check the reported settings before trying again."
+    },
     "incomplete_filtration": {
       "message": "The spa has not reported complete filtration settings. Refresh the spa status and try again."
     },

@@ -28,6 +28,8 @@ These figures assume one healthy idle spa with complete status and history, all 
 
 ## Failures and recovery
 
+Sign-in has a 15-second timeout. Sign-in and account lookup together have 30 seconds, followed by up to 30 seconds for spa discovery across all pages. Incomplete authentication responses allow setup to retry. Filtration and reminder writes time out after 15 seconds. If a write times out, check the actual setting before retrying. The integration never repeats the write automatically.
+
 Home Assistant schedules each spa and resource independently. After consecutive operational failures the next intervals are 60, 120, 240 and then 300 seconds. Success restores the normal minute interval. A brief failure can retain previous readings only if the next scheduled poll fits within three minutes of the last success. Check **API connectivity** before relying on cached readings. One spa can recover while others continue normally.
 
 **Refresh spa status** can request an earlier read. Concurrent button presses share an in-flight request. Server retry instructions take precedence for the affected spa and resource, including during commands. A 429 without a usable retry delay pauses requests to that resource for a minute. Authentication rejection follows Home Assistant's reauthentication flow on operational reads.
