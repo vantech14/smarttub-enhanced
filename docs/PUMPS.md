@@ -9,13 +9,13 @@ SmartTub Enhanced uses the pump's reported type and speed capability, not a hard
 | JET or BLOWER, ONE_SPEED | On/off switch |
 | JET or BLOWER, TWO_SPEED | Off / Low / High select |
 | CIRCULATION | Read-only running binary sensor |
-| Other recognised types or unknown speed capability | Read-only running binary sensor |
+| Unknown or missing type or speed capability | Read-only running binary sensor |
 
-There is one entity per discovered pump. The original API parser may reject completely unrecognised raw types or states; this is not universal support for arbitrary hardware.
+Discovery requires a unique pump ID and a recognised state (Off, Low or High). The integration skips ambiguous or unusable records and checks again on later polls. If a pump disappears or changes capability, its previous control becomes unavailable. A later valid report can restore the entity or expose it on the appropriate platform.
 
 ## Single-speed pumps
 
-The vendor endpoint toggles a pump rather than setting an absolute state. The integration performs a fresh targeted read first, compares the current and requested state, and only sends a toggle when necessary. It requires matching readback before confirming the command. An accepted response or timeout is not proof of physical operation.
+The vendor endpoint toggles a pump. Before sending a toggle, the integration reads the pump state. If the reading conflicts with the cached state or a repeated request would reverse the last confirmed target, it checks again. A toggle requires consistent evidence that the pump needs to change. After a write, two consecutive readings must match the target. Cloud readings alone cannot prove physical operation.
 
 ## Two-speed pumps
 
@@ -34,7 +34,9 @@ The assumed cycle is:
 | High | Low | High → Off → Low |
 | High | Off | High → Off |
 
-Each step sends one toggle and confirms its expected intermediate state before proceeding. At most two toggles are issued for one target. A new requested target can supersede the earlier one. The worker stops on an unconfirmed step, hardware capability change or ambiguous intermediate write outcome rather than automatically toggling again.
+Each step sends one toggle and requires two consecutive readings of the expected speed. The starting speed can linger while the cloud catches up. If the API reports a third speed, omits the pump or changes its type or capability, the sequence stops immediately with `unexpected_readback`. Further requests must first confirm the outstanding step.
+
+The integration sends at most two toggles for one target. A new target can supersede the earlier one. A timeout or ambiguous intermediate write stops the sequence. Check the physical controls and official app before trying again.
 
 **The literal `TWO_SPEED` API capability and cloud toggle sequence still require physical validation on real two-speed hardware.** If the API returns an unrecognised speed capability, the pump remains read-only when its type and state can be parsed. Owners of two-speed SmartTub-connected spas are encouraged to [open a GitHub issue](https://github.com/vantech14/smarttub-enhanced/issues/new) with their spa model/year, reported pump capability and redacted diagnostics if control fails; successful test reports are also welcome. Intermediate states can run briefly, so it is not a direct speed-setting API. Do not use an unvalidated speed cycle in unattended automation. This is individual pump speed staging, not multi-pump staging or automatic heater/filtration control.
 

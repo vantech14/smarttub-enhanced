@@ -70,6 +70,8 @@ class CommandManager:
         self._refresh = refresh
         self._temperature_failure = temperature_failure
         self.confirmed = {kind: {} for kind in KINDS}
+        # Polls and reads for other pumps can overwrite the shared state cache.
+        self._last_pump_targets: dict[Any, bool | str] = {}
         self._revision = {kind: 0 for kind in KINDS}
         self._guard_until = {kind: 0.0 for kind in KINDS}
         self._queue = {kind: {} for kind in KINDS}
@@ -319,7 +321,12 @@ class CommandManager:
             # The toggle endpoint would reverse a repeated absolute command if
             # a single stale preflight sample were allowed to authorize a write.
             if pump_preflight.matches_pump(first) and (
-                previous is None or previous.state.name != first.state.name
+                previous is None
+                or previous.state.name != first.state.name
+                or (
+                    self._last_pump_targets.get(key) == pump_preflight.target
+                    and self._state(kind, first) != pump_preflight.target
+                )
             ):
                 await self._pause(kind, monotonic())
                 fresh = await self._fetch(kind)
@@ -412,6 +419,8 @@ class CommandManager:
                         else:
                             count = 0
                         if count >= 2:
+                            if kind == "pumps":
+                                self._last_pump_targets[request.key] = request.target
                             return True
                     await self._pause(kind, began, retry_after)
         except TimeoutError:
@@ -459,6 +468,8 @@ class CommandManager:
         if kind == "pumps" and not request.matches_pump(item):
             return "preflight_failed", "pump missing or capability changed"
         if self._matches(kind, request):
+            if kind == "pumps":
+                self._last_pump_targets[request.key] = request.target
             return "already_confirmed", None
 
         # If a newer same-device request arrived during the preflight, do not

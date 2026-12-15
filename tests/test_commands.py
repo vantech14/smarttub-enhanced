@@ -123,6 +123,21 @@ class Commands(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(self.manager.results["pumps:P1"], "already_confirmed")
                 self.assertEqual(self.manager.history[-1]["actual"], target)
 
+    async def test_repeated_target_after_stale_background_poll(self):
+        stale = self.spa.pump()
+        self.manager.submit("pumps", "P1", True)
+        await self.finish()
+        self.manager._guard_until["pumps"] = 0
+        self.manager.observe_full("pumps", {"P1": stale}, self.manager.snapshot())
+        self.assertFalse(self.manager.displayed("pumps", "P1"))
+        reads = AsyncMock(side_effect=[[stale], [self.spa.pump()], [self.spa.pump()]])
+        with patch.object(self.spa, "get_pumps", reads):
+            self.manager.submit("pumps", "P1", True)
+            await self.finish()
+        self.assertEqual(len(self.spa.writes), 1)
+        self.assertTrue(self.spa.pump_on)
+        self.assertEqual(self.manager.results["pumps:P1"], "already_confirmed")
+
     async def test_panel_change_accepts_two_consistent_preflight_readings(self):
         # A manual start after the last poll must still allow an explicit OFF.
         self.spa.pump_on = True

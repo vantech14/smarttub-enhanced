@@ -3,6 +3,7 @@
 import asyncio
 import json
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from tempfile import TemporaryDirectory
 from types import MappingProxyType, SimpleNamespace
 from unittest import IsolatedAsyncioTestCase
@@ -130,16 +131,16 @@ class Coordinators(IsolatedAsyncioTestCase):
         self.entities = {}
         self.by_platform = {}
 
-        def add(entities):
+        def add(platform, entities):
             for entity in entities:
                 # HA scopes unique IDs to each entity platform.
-                key = (type(entity), entity.unique_id)
+                key = (platform, entity.unique_id)
                 self.assertNotIn(key, self.by_platform)
                 self.by_platform[key] = entity
                 self.entities[entity.unique_id] = entity
 
         for module in (button, binary_sensor, sensor, climate, light, switch, select):
-            await module.async_setup_entry(self.hass, self.entry, add)
+            await module.async_setup_entry(self.hass, self.entry, partial(add, module))
         self.op = self.controller.coordinators[self.a.id]
         self.reminders = self.controller.reminder_coordinators[self.a.id]
         self.hardware = self.controller.hardware_coordinators[self.a.id]

@@ -43,6 +43,8 @@ At review, accept the recommended profiles with physical observation or API evid
 
 After each zone, the wizard requests all lights off and checks the all-off state before advancing. Confirm that all lights are physically off. After the final selected zone, save the profiles and allow the integration to reload. No initially illuminated state is restored.
 
+Saving reloads every spa on the same configuration entry. If a command is pending or unresolved on any of them, the wizard keeps your draft open. Once the command is resolved, retry before the session expires. The wizard checks that the lights are off again before saving.
+
 The resulting effect list contains verified modes. A zone with no verified on-mode cannot be turned on through the commissioned profile until recommissioned. Previously saved profiles remain until new results are saved.
 
 ## Cancellation and limitations

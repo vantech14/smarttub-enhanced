@@ -30,11 +30,15 @@ For existing V1.0.x users, manual migration is the verified installation approac
 4. If one matching disabled legacy entry is found, choose whether to copy its settings and history. The default is No; select Yes to import. The source is left untouched. The new entry copies the legacy options and imports available energy/thermal stores into its own namespace, without overwriting an existing destination store.
 5. Check that the integration loads, the correct spa is discovered, and imported profiles, energy totals and thermal rates are as expected. If import fails, keep the previous entry and inspect the logs; do not delete the original data.
 
+The import checks the spa list and reads each new history file back from disk before marking the import complete. If discovery or verification fails, setup can retry. It leaves the legacy files untouched and skips existing valid copies.
+
 ## Entity IDs and automation migration
 
 The independent domain registers new device and entity registry entries. Disabling the old integration does not release its registered entity IDs. Home Assistant may therefore create new entity IDs ending in `_2` or another numeric suffix. The migration wizard warns about this even when settings and history are imported successfully. Automatic entity/device reassignment, area migration, dashboard updates and recorder/statistics migration are **not implemented**. Keep the old entry disabled, map each new entity to its old equivalent, and update dashboards or automations manually. After successful verification and with a backup, inspect the new integration's entities under Settings → Devices & services → SmartTub Enhanced. If you want to retain the original IDs, first free them (for example by renaming the corresponding disabled legacy entities), then rename the new entities to the original IDs. Alternatively, update dashboard and automation references to the new IDs. Check Energy Dashboard sources, recorder/statistics continuity and custom actions separately. Keep the old entry disabled for rollback until migration is fully verified; do not delete it before importing and checking the stored data.
 
 Standard light, switch, climate and select actions are unchanged. Custom SmartTub actions now use `smarttub_enhanced.set_primary_filtration`, `smarttub_enhanced.set_secondary_filtration`, `smarttub_enhanced.reset_reminder` and `smarttub_enhanced.snooze_reminder`. Update custom action references before re-enabling automations.
+
+Target the corresponding primary or secondary filtration sensor for each filtration action. For reset and snooze, select reminder binary sensors. If an explicitly selected entity is unavailable or incompatible, the action rejects the entire selection before sending any changes.
 
 ## Test and rollback
 

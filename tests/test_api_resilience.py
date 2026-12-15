@@ -7,6 +7,7 @@ from unittest import IsolatedAsyncioTestCase
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from custom_components.smarttub_enhanced.api import (
+    Account,
     APIError,
     LoginFailed,
     SmartTub,
@@ -93,6 +94,47 @@ class Requests(IsolatedAsyncioTestCase):
         self.session.post.return_value = response(400)
         with self.assertRaises(LoginFailed):
             await self.api.login("user", "password")
+
+
+class SpaInventory(IsolatedAsyncioTestCase):
+    """A partial account list must never complete a one-time history import."""
+
+    def setUp(self):
+        self.api = MagicMock(request=AsyncMock())
+        self.account = Account(self.api, id="owner", email="test@example.com")
+
+    async def test_unpaged_and_paginated_inventory(self):
+        self.api.request.side_effect = [
+            {"content": [{"id": "a"}]}, {"id": "a", "brand": "Test", "model": "One"},
+        ]
+        spa, = await self.account.get_spas()
+        self.assertEqual(spa.name, "Test One")
+        self.assertEqual(self.api.request.await_count, 2)
+        self.api.request.reset_mock()
+        self.api.request.side_effect = [
+            {"content": [{"id": "a"}], "totalPages": 2, "totalElements": 2, "number": 0},
+            {"content": [{"id": "b"}], "totalPages": 2, "totalElements": 2, "number": 1},
+            {"id": "a"}, {"id": "b", "brand": "Test", "model": "Two"},
+        ]
+        spas = await self.account.get_spas()
+        self.assertEqual([spa.id for spa in spas], ["a", "b"])
+        self.assertEqual(self.api.request.await_args_list[1].args, ("GET", "spas?ownerId=owner&page=1"))
+
+    async def test_incomplete_and_inconsistent_inventories_are_rejected(self):
+        one = {"content": [{"id": "a"}]}
+        for responses in (
+            [None], [{"content": None}], [{"content": [{}]}],
+            [{"content": [{"id": 1}, {"id": "1"}]}],
+            [{**one, "last": False}], [{**one, "totalElements": 2}],
+            [{**one, "numberOfElements": 2}],
+            [{**one, "totalPages": 2}, {"content": []}],
+            [{**one, "totalPages": 2}, {**one, "totalPages": 1}],
+            [{**one, "totalPages": 2}, one],
+            [one, None], [one, {"id": "b"}],
+        ):
+            with self.subTest(responses=responses), self.assertRaises(APIError):
+                self.api.request.side_effect = responses
+                await self.account.get_spas()
 
 
 class PartialResponses(IsolatedAsyncioTestCase):

@@ -257,13 +257,25 @@ class Account:
         ids = {}
         page = 0
         total = None
+        pages = None
         while True:
             result = await self._api.request("GET", path if not page else f"{path}&page={page}")
             if not isinstance(result, dict) or not isinstance(result.get("content"), list):
                 raise APIError("Invalid spa inventory")
             rows = result["content"]
-            if result.get("number", page) != page or result.get("numberOfElements", len(rows)) != len(rows):
+            if (
+                result.get("number", page) != page
+                or result.get("numberOfElements", len(rows)) != len(rows)
+                or (page and not rows)
+            ):
                 raise APIError("Incomplete spa inventory")
+            # Subsequent pages must agree with the inventory we started reading.
+            if page == 0:
+                pages = result.get("totalPages", 1)
+                if type(pages) is not int or pages < 0 or (rows and not pages):
+                    raise APIError("Invalid spa page count")
+            elif result.get("totalPages", pages) != pages:
+                raise APIError("Inconsistent spa page count")
             if "totalElements" in result:
                 count = result["totalElements"]
                 if type(count) is not int or count < 0 or (total is not None and total != count):
@@ -274,14 +286,11 @@ class Account:
                 if not _valid_resource_id(spa_id) or str(spa_id) in ids:
                     raise APIError("Invalid or duplicated spa identifier")
                 ids[str(spa_id)] = spa_id
-            pages = result.get("totalPages", 1)
-            if type(pages) is not int or pages < 0:
-                raise APIError("Invalid spa page count")
             if page + 1 >= pages:
                 if result.get("last") is False or (total is not None and len(ids) != total):
                     raise APIError("Incomplete spa inventory")
                 break
-            if not rows or result.get("last") is True:
+            if not rows or result.get("last") is True or (total is not None and len(ids) >= total):
                 raise APIError("Inconsistent spa pagination")
             page += 1
         return await asyncio.gather(*(self.get_spa(key) for key in ids.values()))
@@ -292,9 +301,12 @@ class Account:
             not isinstance(data, dict)
             or not _valid_resource_id(data.get("id"))
             or str(data["id"]) != str(spa_id)
-            or not all(isinstance(data.get(key), str) and data[key].strip() for key in ("brand", "model"))
         ):
             raise APIError("Incomplete or mismatched spa details")
+        # Display metadata is optional on older controllers. Never invent an ID.
+        for key, fallback in (("brand", "SmartTub"), ("model", "Spa")):
+            if not isinstance(data.get(key), str) or not data[key].strip():
+                data = {**data, key: fallback}
         return Spa(self._api, self, **data)
 
     def __str__(self):
