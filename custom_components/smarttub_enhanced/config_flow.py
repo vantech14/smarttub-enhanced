@@ -159,11 +159,25 @@ class SmartTubLightOptionsFlow(OptionsFlowWithReload):
     """Commission all or selected lights on one discovered spa."""
 
     @staticmethod
-    def _reload_blocked(controller: SmartTubController) -> bool:
+    def _reload_blocked(
+        controller: SmartTubController, *, finishing: CommissioningSession | None = None
+    ) -> bool:
+        """A changed option reloads every spa sharing this entry."""
         return any(
-            manager.pending_count or manager.commissioning is not None or manager.unresolved_commands
+            manager.reload_pending
+            or manager.pending_count
+            or manager.unresolved_commands
+            or (manager.commissioning is not None and manager.commissioning is not finishing)
             for manager in controller.commands.values()
         )
+
+    def _save_options(self, controller: SmartTubController, data: dict) -> ConfigFlowResult:
+        """Prevent new commands between the busy check and HA's scheduled reload."""
+        result = self.async_create_entry(title="", data=data)
+        if self.automatic_reload and data != self.config_entry.options:
+            for manager in controller.commands.values():
+                manager.reload_pending = True
+        return result
 
     async def async_step_init(self, user_input=None) -> ConfigFlowResult:
         return self.async_show_menu(
@@ -185,7 +199,7 @@ class SmartTubLightOptionsFlow(OptionsFlowWithReload):
             # conversion never consult these legacy keys, even before saving.
             data.pop("energy_interval_minutes", None)
             data.pop("energy_conversion_factor", None)
-            return self.async_create_entry(title="", data=data)
+            return self._save_options(controller, data)
         return self.async_show_form(
             step_id="energy_thermal",
             data_schema=probatio.Schema({
@@ -203,7 +217,7 @@ class SmartTubLightOptionsFlow(OptionsFlowWithReload):
         if self._reload_blocked(controller):
             return self.async_abort(reason="command_settings_busy")
         if user_input is not None:
-            return self.async_create_entry(title="", data={
+            return self._save_options(controller, {
                 **self.config_entry.options,
                 OPTION_HARDWARE: user_input[OPTION_HARDWARE] == "on",
             })
@@ -223,7 +237,7 @@ class SmartTubLightOptionsFlow(OptionsFlowWithReload):
         if self._reload_blocked(controller):
             return self.async_abort(reason="command_settings_busy")
         if user_input is not None:
-            return self.async_create_entry(title="", data={
+            return self._save_options(controller, {
                 **self.config_entry.options,
                 OPTION_DEBOUNCE: int(user_input[OPTION_DEBOUNCE]),
                 OPTION_CONFIRM: int(user_input[OPTION_CONFIRM]),
@@ -544,15 +558,30 @@ class SmartTubLightOptionsFlow(OptionsFlowWithReload):
         if user_input is not None:
             if self._answer(user_input) == "cancel":
                 return await self._cancel()
-            if await self._session.verify_off():
+            if not await self._session.verify_off():
+                errors["base"] = "lights_not_off"
+            elif self._index + 1 < len(self._selected):
                 self._index += 1
-                if self._index < len(self._selected):
-                    return await self._start_zone()
-                await self._session.close(cleanup=False)
-                return self.async_create_entry(
-                    title="", data={**self.config_entry.options, OPTION_PROFILES: self._profiles}
-                )
-            errors["base"] = "lights_not_off"
+                return await self._start_zone()
+            else:
+                # A command may have started during either all-off reading.
+                # Leave this zone and its draft intact for a verified retry.
+                controller = getattr(self.config_entry, "runtime_data", None)
+                if controller is None or controller.commands.get(self._spa.id) is not self._session.manager:
+                    return self.async_abort(reason="not_loaded")
+                if self._reload_blocked(controller, finishing=self._session):
+                    errors["base"] = "lighting_save_busy"
+                else:
+                    result = self._save_options(
+                        controller, {**self.config_entry.options, OPTION_PROFILES: self._profiles}
+                    )
+                    try:
+                        await self._session.close(cleanup=False)
+                    except (Exception, asyncio.CancelledError):
+                        for manager in controller.commands.values():
+                            manager.reload_pending = False
+                        raise
+                    return result
         return self._form("boundary", {"yes": f"All lights off — continue (zone {self._zone.zone}: {self._summary['assessment_summary']})",
                                       "cancel": "Cancel without saving"}, errors=errors,
                           placeholders={**self._zone_context(),

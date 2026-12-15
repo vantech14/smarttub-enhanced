@@ -23,14 +23,13 @@ async def async_setup_entry(
     """Set up one selector for each reported two-speed pump."""
     controller = entry.runtime_data
 
-    def discover(spa, coordinator):
-        return [
-            SmartTubPumpSpeed(coordinator, pump, controller.commands[spa.id])
-            for pump in coordinator.data[ATTR_PUMPS].values()
-            if pump_kind(pump) == "select"
-        ]
-
-    controller.async_discover(async_add_entities, discover)
+    for spa in controller.spas:
+        coordinator = controller.coordinators[spa.id]
+        coordinator.async_discover_items(
+            ATTR_PUMPS, async_add_entities,
+            lambda pump, coordinator=coordinator, manager=controller.commands[spa.id]:
+                SmartTubPumpSpeed(coordinator, pump, manager) if pump_kind(pump) == "select" else None,
+        )
 
 
 class SmartTubPumpSpeed(SmartTubEntity, SelectEntity):
@@ -58,8 +57,17 @@ class SmartTubPumpSpeed(SmartTubEntity, SelectEntity):
 
     @property
     @override
-    def current_option(self) -> str:
-        return self.commands.displayed(ATTR_PUMPS, self.pump_id).title()
+    def available(self) -> bool:
+        pump = self.commands.confirmed[ATTR_PUMPS].get(self.pump_id)
+        return super().available and pump_kind(pump) == "select"
+
+    @property
+    @override
+    def current_option(self) -> str | None:
+        if not self.available:
+            return None
+        state = self.commands.displayed(ATTR_PUMPS, self.pump_id)
+        return state.title() if state in SPEEDS else None
 
     @override
     async def async_select_option(self, option: str) -> None:

@@ -10,7 +10,7 @@ from homeassistant.helpers.update_coordinator import (
     DataUpdateCoordinator,
 )
 
-from .const import ATTR_SENSORS, DOMAIN
+from .const import ATTR_SENSORS, ATTR_STATUS, DOMAIN
 from .coordinator import OperationalCoordinator
 from .helpers import get_spa_name
 
@@ -49,10 +49,10 @@ class SmartTubEntity(CoordinatorEntity[DataUpdateCoordinator[dict[str, Any]]]):
         )
 
     @property
-    def spa_status(self) -> SpaState:
+    def spa_status(self) -> SpaState | None:
         """Retrieve the result of Spa.get_status()."""
 
-        return self.coordinator.data.get("status")
+        return (self.coordinator.data or {}).get(ATTR_STATUS)
 
 
 class SmartTubOnboardSensorBase(SmartTubEntity):
@@ -72,7 +72,7 @@ class SmartTubOnboardSensorBase(SmartTubEntity):
     @property
     def _state(self):
         """Retrieve the underlying state from the spa."""
-        return getattr(self.spa_status, self._state_key)
+        return getattr(self.spa_status, self._state_key, None)
 
 
 class SmartTubExternalSensorBase(SmartTubEntity):
@@ -107,6 +107,10 @@ class SmartTubExternalSensorBase(SmartTubEntity):
         )
 
     @property
-    def sensor(self) -> SpaSensor:
+    def available(self) -> bool:
+        return super().available and self.sensor is not None
+
+    @property
+    def sensor(self) -> SpaSensor | None:
         """Access the smarttub.SpaSensor instance for this sensor."""
-        return self.coordinator.data[ATTR_SENSORS][self.sensor_address]
+        return (self.coordinator.data.get(ATTR_SENSORS) or {}).get(self.sensor_address)

@@ -9,11 +9,12 @@ from . import api as smarttub
 from homeassistant.components.sensor import SensorDeviceClass, SensorEntity, SensorStateClass
 from homeassistant.const import ATTR_MODE, EntityCategory, UnitOfTime, UnitOfEnergy, UnitOfTemperature
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 
-from .const import ATTR_DURATION, ATTR_START_HOUR, SmartTubServiceArgument, DOMAIN
+from .const import ATTR_DURATION, ATTR_START_HOUR, SmartTubService, SmartTubServiceArgument, DOMAIN
 from .controller import SmartTubConfigEntry
 from .entity import SmartTubEntity, SmartTubOnboardSensorBase
 from .network_diagnostics import network_values
@@ -346,17 +347,31 @@ class SmartTubBuiltinSensor(SmartTubOnboardSensorBase, SensorEntity):
     @override
     def native_value(self) -> str | None:
         """Return the current state of the sensor."""
-        if self._state is None:
-            return None
+        state = self._state
+        if isinstance(state, Enum):
+            return state.name.lower()
+        return state.lower() if isinstance(state, str) else None
 
-        if isinstance(self._state, Enum):
-            return self._state.name.lower()
 
-        return self._state.lower()
+def _cycle_attributes(
+    cycle: smarttub.SpaPrimaryFiltrationCycle | smarttub.SpaSecondaryFiltrationCycle,
+) -> dict[str, Any]:
+    """Preserve any known settings even when status or timestamps are absent."""
+    attributes = {}
+    if cycle.last_updated is not None:
+        attributes[ATTR_CYCLE_LAST_UPDATED] = cycle.last_updated.isoformat()
+    if cycle.mode is not None:
+        attributes[ATTR_MODE] = cycle.mode.name.lower()
+    return attributes
 
 
 class SmartTubPrimaryFiltrationCycle(SmartTubBuiltinSensor):
     """The primary filtration cycle."""
+
+    @property
+    @override
+    def capability_attributes(self) -> dict[str, Any]:
+        return {"smarttub_enhanced_actions": [SmartTubService.SET_PRIMARY_FILTRATION]}
 
     def __init__(
         self, coordinator: DataUpdateCoordinator[dict[str, Any]], spa: smarttub.Spa
@@ -368,30 +383,44 @@ class SmartTubPrimaryFiltrationCycle(SmartTubBuiltinSensor):
         self._attr_translation_key = "primary_filtration_cycle"
 
     @property
-    def cycle(self) -> smarttub.SpaPrimaryFiltrationCycle:
+    def cycle(self) -> smarttub.SpaPrimaryFiltrationCycle | None:
         """Return the underlying smarttub.SpaPrimaryFiltrationCycle object."""
         return self._state
 
     @property
     @override
-    def native_value(self) -> str:
+    def native_value(self) -> str | None:
         """Return the current state of the sensor."""
-        return self.cycle.status.name.lower()
+        cycle = self.cycle
+        return cycle.status.name.lower() if cycle and cycle.status else None
 
     @property
     @override
     def extra_state_attributes(self) -> dict[str, Any]:
         """Return the state attributes."""
-        return {
-            ATTR_DURATION: self.cycle.duration,
-            ATTR_CYCLE_LAST_UPDATED: self.cycle.last_updated.isoformat(),
-            ATTR_MODE: self.cycle.mode.name.lower(),
-            ATTR_START_HOUR: self.cycle.start_hour,
-        }
+        if (cycle := self.cycle) is None:
+            return {}
+        attributes = _cycle_attributes(cycle)
+        if cycle.duration is not None:
+            attributes[ATTR_DURATION] = cycle.duration
+        if cycle.start_hour is not None:
+            attributes[ATTR_START_HOUR] = cycle.start_hour
+        return attributes
+
+    def validate_filtration_config(self) -> smarttub.SpaPrimaryFiltrationCycle:
+        """A partial edit still sends the entire primary configuration."""
+        cycle = self.cycle
+        if cycle is None or None in (
+            cycle.cycle, cycle.duration, cycle.mode, cycle.start_hour
+        ):
+            raise ServiceValidationError(
+                translation_domain=DOMAIN, translation_key="incomplete_filtration"
+            )
+        return cycle
 
     async def async_set_primary_filtration(self, **kwargs):
         """Update primary filtration settings."""
-        await self.cycle.set(
+        await self.validate_filtration_config().set(
             duration=kwargs.get(SmartTubServiceArgument.DURATION),
             start_hour=kwargs.get(SmartTubServiceArgument.START_HOUR),
         )
@@ -400,6 +429,11 @@ class SmartTubPrimaryFiltrationCycle(SmartTubBuiltinSensor):
 
 class SmartTubSecondaryFiltrationCycle(SmartTubBuiltinSensor):
     """The secondary filtration cycle."""
+
+    @property
+    @override
+    def capability_attributes(self) -> dict[str, Any]:
+        return {"smarttub_enhanced_actions": [SmartTubService.SET_SECONDARY_FILTRATION]}
 
     def __init__(
         self, coordinator: DataUpdateCoordinator[dict[str, Any]], spa: smarttub.Spa
@@ -411,29 +445,36 @@ class SmartTubSecondaryFiltrationCycle(SmartTubBuiltinSensor):
         self._attr_translation_key = "secondary_filtration_cycle"
 
     @property
-    def cycle(self) -> smarttub.SpaSecondaryFiltrationCycle:
+    def cycle(self) -> smarttub.SpaSecondaryFiltrationCycle | None:
         """Return the underlying smarttub.SpaSecondaryFiltrationCycle object."""
         return self._state
 
     @property
     @override
-    def native_value(self) -> str:
+    def native_value(self) -> str | None:
         """Return the current state of the sensor."""
-        return self.cycle.status.name.lower()
+        cycle = self.cycle
+        return cycle.status.name.lower() if cycle and cycle.status else None
 
     @property
     @override
     def extra_state_attributes(self) -> dict[str, Any]:
         """Return the state attributes."""
-        return {
-            ATTR_CYCLE_LAST_UPDATED: self.cycle.last_updated.isoformat(),
-            ATTR_MODE: self.cycle.mode.name.lower(),
-        }
+        return _cycle_attributes(cycle) if (cycle := self.cycle) is not None else {}
+
+    def validate_filtration_config(self) -> smarttub.SpaSecondaryFiltrationCycle:
+        """Require a recognized secondary configuration before setting a mode."""
+        cycle = self.cycle
+        if cycle is None or cycle.mode is None:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN, translation_key="incomplete_filtration"
+            )
+        return cycle
 
     async def async_set_secondary_filtration(self, **kwargs):
-        """Update primary filtration settings."""
+        """Update secondary filtration settings."""
         mode = smarttub.SpaSecondaryFiltrationCycle.SecondaryFiltrationMode[
             kwargs[SmartTubServiceArgument.MODE].upper()
         ]
-        await self.cycle.set_mode(mode)
+        await self.validate_filtration_config().set_mode(mode)
         await self.coordinator.async_request_refresh()

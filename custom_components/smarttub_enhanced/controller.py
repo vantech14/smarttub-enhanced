@@ -230,9 +230,11 @@ class SmartTubController:
         except Exception as err:
             raise UpdateFailed(f"SmartTub reminders unavailable: {error_label(err)}") from err
 
-    async def _get_error_details(self, spa: Spa, code: int) -> list[SpaError]:
+    async def _get_error_details(self, spa: Spa, code: int | None) -> list[SpaError]:
         """Cache fault metadata; the current status code remains authoritative."""
-        if not code:
+        if type(code) is not int or code < 0:
+            return []
+        if code == 0:
             self._error_details.pop(spa.id, None)
             return []
 
@@ -249,7 +251,8 @@ class SmartTubController:
                 errors = await spa.get_errors()
         except LoginFailed as err:
             raise ConfigEntryAuthFailed from err
-        except (APIError, TimeoutError, client_exceptions.ClientError) as err:
+        except (APIError, TimeoutError, client_exceptions.ClientError,
+                KeyError, TypeError, ValueError, OverflowError) as err:
             _LOGGER.debug("SmartTub fault details unavailable (%s)", type(err).__name__)
             errors = previous
             interval = ERROR_DETAILS_RETRY_INTERVAL
@@ -280,14 +283,14 @@ class SmartTubController:
             full_status.properties, self.communication[spa.id].last_success,
             manager.last_unconfirmed_at if manager else None,
         )
-        errors = await self._get_error_details(spa, full_status.error_code or 0)
+        errors = await self._get_error_details(spa, full_status.error_code)
         pumps = {pump.id: pump for pump in full_status.pumps}
         lights = {light.zone: light for light in full_status.lights}
         if manager is not None and freshness.suspect_snapshot:
             # Do not resolve an ambiguous setting or replace newer targeted
             # evidence with a known older or suspected cached snapshot.
-            pumps.update(manager.confirmed[ATTR_PUMPS])
-            lights.update(manager.confirmed[ATTR_LIGHTS])
+            pumps = dict(manager.confirmed[ATTR_PUMPS])
+            lights = dict(manager.confirmed[ATTR_LIGHTS])
         elif manager is not None:
             await manager.async_observe_config(full_status, revision)
             pumps = manager.observe_full(ATTR_PUMPS, pumps, revision)

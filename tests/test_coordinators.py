@@ -128,10 +128,14 @@ class Coordinators(IsolatedAsyncioTestCase):
         await self.controller.async_setup_entry(self.entry)
         await asyncio.gather(*self.entry._background_tasks)
         self.entities = {}
+        self.by_platform = {}
 
         def add(entities):
             for entity in entities:
-                self.assertNotIn(entity.unique_id, self.entities)
+                # HA scopes unique IDs to each entity platform.
+                key = (type(entity), entity.unique_id)
+                self.assertNotIn(key, self.by_platform)
+                self.by_platform[key] = entity
                 self.entities[entity.unique_id] = entity
 
         for module in (button, binary_sensor, sensor, climate, light, switch, select):
@@ -209,6 +213,112 @@ class Coordinators(IsolatedAsyncioTestCase):
         self.assertTrue(self.entity("reminder-filter").available)
         await self.reminders.async_refresh()
         await self.op.async_refresh()
+
+    async def test_inventory_arrival_disappearance_and_recovery(self):
+        status = self.a.get_status_full.return_value
+        reminders = self.a.get_reminders.return_value
+        self.a.get_status_full.return_value = SpaStateFull(self.a, {})
+        self.a.get_reminders.return_value = []
+        await self.setup_spas()
+        for key in ("pump-1", "pump-2", "light-1", "externalsensor-cover", "reminder-filter"):
+            self.assertNotIn(f"{self.a.id}-{key}", self.entities)
+        populated = SpaStateFull(self.a, {
+            **status.properties,
+            "sensors": [{"address": "cover", "name": "{cover-left}", "magnet": True}],
+        })
+        self.a.get_status_full.return_value = populated
+        self.a.get_reminders.return_value = reminders
+        await self.op.async_refresh()
+        await self.reminders.async_refresh()
+        devices = [self.entity(key) for key in (
+            "pump-1", "pump-2", "light-1", "externalsensor-cover", "reminder-filter"
+        )]
+        self.assertTrue(all(device.available for device in devices))
+        self.a.get_status_full.return_value = SpaStateFull(self.a, {
+            **status.properties, "pumps": [], "lights": [], "sensors": [],
+        })
+        self.a.get_reminders.return_value = []
+        await self.op.async_refresh()
+        await self.reminders.async_refresh()
+        self.assertTrue(all(not device.available for device in devices))
+        self.assertIsNone(devices[0].is_on)
+        self.assertIsNone(devices[1].current_option)
+        self.assertIsNone(devices[2].is_on)
+        self.assertIsNone(devices[2].brightness)
+        self.assertEqual(devices[2].extra_state_attributes, {})
+        self.assertIsNone(devices[3].is_on)
+        self.assertIsNone(devices[4].is_on)
+        with self.assertRaises(ValueError):
+            self.controller.commands[self.a.id].submit("pumps", 1, True)
+        with self.assertRaises(HomeAssistantError):
+            await devices[2].async_turn_on()
+        self.a.request.assert_not_awaited()
+        self.assertTrue(self.entities[f"{self.b.id}-pump-1"].available)
+        self.a.get_status_full.return_value = populated
+        self.a.get_reminders.return_value = reminders
+        await self.op.async_refresh()
+        await self.reminders.async_refresh()
+        self.assertTrue(all(device.available for device in devices))
+        self.a.get_pumps.assert_not_awaited()
+        self.a.get_lights.assert_not_awaited()
+
+    async def test_pump_capability_changes_reuse_platform_ids(self):
+        await self.setup_spas()
+        original = self.entity("pump-1")
+        status = self.a.get_status_full.return_value
+
+        async def refresh(kind, speed):
+            self.a.get_status_full.return_value = SpaStateFull(self.a, {
+                **status.properties,
+                "pumps": [{"id": "1", "type": kind, "speed": speed, "state": "OFF"}],
+            })
+            await self.op.async_refresh()
+
+        await refresh("JET", "TWO_SPEED")
+        speed = self.entity("pump-1")
+        self.assertIsInstance(speed, select.SmartTubPumpSpeed)
+        self.assertEqual(speed.current_option, "Off")
+        self.assertFalse(original.available)
+        self.assertIsNone(original.is_on)
+        for kind, capability in (("JET", "UNKNOWN"), ("CIRCULATION", "ONE_SPEED")):
+            await refresh(kind, capability)
+            monitor = self.entity("pump-1")
+            self.assertIsInstance(monitor, binary_sensor.SmartTubPumpStatus)
+            self.assertTrue(monitor.available)
+            self.assertFalse(speed.available)
+            self.assertIsNone(speed.current_option)
+            self.assertFalse(original.available)
+            with self.assertRaises(ValueError):
+                await original.async_turn_on()
+            with self.assertRaises(ValueError):
+                await speed.async_select_option("High")
+        await refresh("JET", "ONE_SPEED")
+        self.assertTrue(original.available)
+        self.assertFalse(original.is_on)
+        self.assertFalse(monitor.available)
+        self.assertIsNone(monitor.is_on)
+        self.assertFalse(speed.available)
+        self.a.request.assert_not_awaited()
+
+    async def test_bad_fault_metadata_does_not_discard_operational_data(self):
+        await self.setup_spas()
+        status = self.a.get_status_full.return_value
+        status.error_code = 19
+        self.a.get_errors = self.a.__class__.get_errors.__get__(self.a)
+        self.a.request.return_value = {"content": [{"code": 19}]}
+        await self.op.async_refresh()
+        self.assertTrue(self.op.last_update_success)
+        self.assertTrue(self.entity("Error").is_on)
+        self.assertEqual(self.entity("Error").extra_state_attributes, {"error_code": 19})
+        self.assertTrue(self.entity("pump-1").available)
+        status.error_code = None
+        await self.op.async_refresh()
+        self.assertIsNone(self.entity("Error").is_on)
+        self.assertIn(self.a.id, self.controller._error_details)
+        status.error_code = 0
+        await self.op.async_refresh()
+        self.assertFalse(self.entity("Error").is_on)
+        self.assertNotIn(self.a.id, self.controller._error_details)
 
     async def test_reminder_actions(self):
         await self.setup_spas()

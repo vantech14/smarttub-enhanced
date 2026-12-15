@@ -27,14 +27,13 @@ async def async_setup_entry(
 
     controller = entry.runtime_data
 
-    def discover(spa, coordinator):
-        return [
-            SmartTubPump(coordinator, pump, controller.commands[spa.id])
-            for pump in coordinator.data[ATTR_PUMPS].values()
-            if pump_kind(pump) == "switch"
-        ]
-
-    controller.async_discover(async_add_entities, discover)
+    for spa in controller.spas:
+        coordinator = controller.coordinators[spa.id]
+        coordinator.async_discover_items(
+            ATTR_PUMPS, async_add_entities,
+            lambda pump, coordinator=coordinator, manager=controller.commands[spa.id]:
+                SmartTubPump(coordinator, pump, manager) if pump_kind(pump) == "switch" else None,
+        )
 
 
 class SmartTubPump(SmartTubEntity, SwitchEntity):
@@ -70,15 +69,22 @@ class SmartTubPump(SmartTubEntity, SwitchEntity):
         return self.commands.entity_attributes(ATTR_PUMPS, self.pump_id)
 
     @property
-    def pump(self) -> SpaPump:
+    def pump(self) -> SpaPump | None:
         """Return the underlying SpaPump object for this entity."""
-        return self.commands.actual(ATTR_PUMPS, self.pump_id)
+        return self.commands.confirmed[ATTR_PUMPS].get(self.pump_id)
+
+    @property
+    def available(self) -> bool:
+        return super().available and pump_kind(self.pump) == "switch"
 
     @property
     @override
-    def is_on(self) -> bool:
+    def is_on(self) -> bool | None:
         """Return True if the pump is on."""
-        return self.commands.displayed(ATTR_PUMPS, self.pump_id)
+        if pump_kind(self.pump) != "switch":
+            return None
+        state = self.commands.displayed(ATTR_PUMPS, self.pump_id)
+        return state if type(state) is bool else None
 
     @override
     async def async_turn_on(self, **kwargs: Any) -> None:

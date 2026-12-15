@@ -75,6 +75,33 @@ class SpaCoordinator(TimestampDataUpdateCoordinator):
         unsubscribe = self.async_add_listener(check)
         self.config_entry.async_on_unload(lambda: unsubscribe and unsubscribe())
 
+    @callback
+    def async_discover_items(self, group, add_entities, factory) -> None:
+        """Add each supported device once, including devices reported after startup.
+
+        Keep IDs through temporary absences. Existing entities read their own
+        availability from the latest snapshot. Each platform has its own set so
+        a pump changing capability can appear on a different platform.
+        """
+        known = set()
+
+        @callback
+        def discover():
+            if not self.last_update_success or self.data_or_none is None:
+                return
+            additions = []
+            for key, item in self.data[group].items():
+                if key in known:
+                    continue
+                if (entity := factory(item)) is not None:
+                    known.add(key)
+                    additions.append(entity)
+            if additions:
+                add_entities(additions)
+
+        self.config_entry.async_on_unload(self.async_add_listener(discover))
+        discover()
+
 
 class OperationalCoordinator(SpaCoordinator):
     """Change HA's next interval in place, without a second polling timer."""

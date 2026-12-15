@@ -5,7 +5,7 @@ from pathlib import Path
 import sys
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import AsyncMock, Mock, patch
 
 path = Path(__file__).resolve().parents[1] / "custom_components/smarttub_enhanced/commissioning.py"
 spec = importlib.util.spec_from_file_location("smarttub_commissioning_test", path)
@@ -97,8 +97,10 @@ class Profiles(unittest.TestCase):
 class FakeManager:
     def __init__(self):
         self.commissioning = None
+        self.reload_pending = False
         self._tasks = {}
         self._pending = {"lights": {}}
+        self._uncertain = {"lights": {}}
         self._revision = {"lights": 0}
         self.writes = []
         self.spa = self
@@ -240,10 +242,100 @@ class Session(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(cm.build_profile({"ON": "verified"}, samples, True)["steps"], [33, 66, 100])
 
     async def test_auto_scan_retry_and_unresolved(self):
-        from unittest.mock import AsyncMock
         probe = AsyncMock(side_effect=[None, 1, 99, None, None] + [67, 34, 75, 25, 66, 10, 50])
         self.session.probe = probe
         samples = await self.session.scan_brightness(1, "RED", {"100": 100, "1": 1}, lambda v: None)
         self.assertEqual(samples["99"], 99)
         self.assertIsNone(samples["33"])
         self.assertEqual(cm.build_profile({"RED": "verified"}, samples, True)["dimming"], "on_off")
+
+
+class LightingOptions(unittest.IsolatedAsyncioTestCase):
+    """Exercise the actual HA options flow with two offline command managers."""
+
+    async def asyncSetUp(self):
+        from custom_components.smarttub_enhanced.command_manager import CommandManager
+        from custom_components.smarttub_enhanced.config_flow import SmartTubLightOptionsFlow
+
+        managers = {
+            key: CommandManager(
+                SimpleNamespace(id=key), lambda: None,
+                lambda coro, name: asyncio.create_task(coro, name=name),
+            )
+            for key in ("spa1", "spa2")
+        }
+        self.first, self.second = managers.values()
+        controller = SimpleNamespace(commands=managers)
+        self.entry = SimpleNamespace(runtime_data=controller, options={})
+        flow = self.flow = SmartTubLightOptionsFlow()
+        flow.hass = Mock()
+        flow.handler = "entry"
+        flow.hass.config_entries.async_get_known_entry.return_value = self.entry
+        flow._spa = self.first.spa
+        flow._zone = SimpleNamespace(zone=1, properties={})
+        flow._selected = [flow._zone]
+        flow._index = 0
+        flow._profiles = {}
+        flow._outcomes = {"RED": "verified"}
+        flow._colour_changing = True
+        flow._assessments = {"RED": {"dimming": "continuous"}}
+        flow._physical_review = True
+        flow._session = cm.CommissioningSession(self.first, [1])
+        self.assertTrue(flow._session.acquire())
+        self.addAsyncCleanup(flow._session.close, cleanup=False)
+        flow._session.verify_off = AsyncMock(return_value=True)
+        flow._session.reset_all = AsyncMock(return_value=True)
+        await flow._finish_zone()
+
+    async def test_save_rechecks_activity_after_verification_and_allows_retry(self):
+        async def start_command_during_readback():
+            self.second._pending["pumps"][1] = object()
+            return True
+
+        flow = self.flow
+        flow._session.verify_off.side_effect = start_command_during_readback
+        result = await flow.async_step_boundary({"answer": "yes"})
+        self.assertEqual(result["errors"], {"base": "lighting_save_busy"})
+        self.assertEqual(result["step_id"], "boundary")
+        self.assertEqual(flow._index, 0)
+        self.assertFalse(flow._session.closed)
+        self.assertEqual(self.entry.options, {})
+        self.assertFalse(self.first.reload_pending)
+        self.assertFalse(self.second.reload_pending)
+
+        flow._session.verify_off.side_effect = None
+        self.second._pending["pumps"].clear()
+        result = await flow.async_step_boundary({"answer": "yes"})
+        self.assertEqual(flow._session.verify_off.await_count, 2)
+        self.assertEqual(result["type"], "create_entry")
+        self.assertEqual(result["data"]["light_profiles"], flow._profiles)
+        self.assertTrue(flow._session.closed)
+        for manager in (self.first, self.second):
+            self.assertTrue(manager.reload_pending)
+            with self.assertRaisesRegex(ValueError, "reload pending"):
+                manager.submit("config", "setTemperature", 38)
+            self.assertFalse(cm.CommissioningSession(manager, [1]).acquire())
+
+    async def test_all_managers_must_be_idle_and_reconciled(self):
+        for manager in (self.first, self.second):
+            for commands in (manager._pending["config"], manager._uncertain["pumps"]):
+                commands[1] = object()
+                result = await self.flow.async_step_boundary({"answer": "yes"})
+                self.assertEqual(result["errors"], {"base": "lighting_save_busy"})
+                commands.clear()
+        self.second.commissioning = object()
+        result = await self.flow.async_step_boundary({"answer": "yes"})
+        self.assertEqual(result["errors"], {"base": "lighting_save_busy"})
+        self.assertFalse(self.flow._session.closed)
+
+    async def test_unchanged_options_do_not_block_commands(self):
+        self.entry.options = {"light_profiles": self.flow._profiles}
+        result = await self.flow.async_step_boundary({"answer": "yes"})
+        self.assertEqual(result["type"], "create_entry")
+        self.assertFalse(self.first.reload_pending)
+        self.assertFalse(self.second.reload_pending)
+
+    async def test_unresolved_light_write_blocks_commissioning(self):
+        self.second._uncertain["lights"][1] = object()
+        self.assertFalse(cm.CommissioningSession(self.second, [1]).acquire())
+        self.assertIsNone(self.second.commissioning)

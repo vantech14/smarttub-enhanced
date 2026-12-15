@@ -10,8 +10,11 @@ from custom_components.smarttub_enhanced.api import (
     APIError,
     LoginFailed,
     SmartTub,
+    Spa,
+    SpaStateFull,
     retry_delay,
 )
+from custom_components.smarttub_enhanced.pump_model import pump_kind
 from custom_components.smarttub_enhanced.telemetry import ApiTelemetry
 
 
@@ -90,3 +93,123 @@ class Requests(IsolatedAsyncioTestCase):
         self.session.post.return_value = response(400)
         with self.assertRaises(LoginFailed):
             await self.api.login("user", "password")
+
+
+class PartialResponses(IsolatedAsyncioTestCase):
+    """Test both operational snapshots and the directed reads used by commands."""
+
+    def setUp(self):
+        self.spa = Spa(None, None, id="test", brand="Test", model="Spa")
+        self.spa.request = AsyncMock()
+
+    async def test_unknown_capabilities_are_read_only_and_bad_states_isolated(self):
+        jet = {"type": "JET", "state": "OFF"}
+        payload = {
+            "water": {"temperature": 37},
+            "pumps": [
+                {**jet, "id": "P1", "speed": "ONE_SPEED"},
+                {**jet, "id": "P2", "speed": "TWO_SPEED"},
+                {**jet, "id": "P3"},
+                {**jet, "id": "P4", "speed": None},
+                {**jet, "id": "P5", "speed": "THREE_SPEED"},
+                {**jet, "id": "P6", "type": "NEW_TYPE", "speed": "TWO_SPEED"},
+                {**jet, "id": "CP", "type": "CIRCULATION", "speed": "ONE_SPEED"},
+                {**jet, "id": "P7", "state": "MEDIUM", "speed": "ONE_SPEED"},
+                {"id": "P8", "state": "LOW", "speed": "ONE_SPEED"},
+                {"id": "P9"},
+                None,
+            ],
+        }
+        self.spa.request.return_value = payload
+        full = await self.spa.get_status_full()
+        self.assertEqual(full.water.temperature, 37)
+        for pumps in (full.pumps, await self.spa.get_pumps()):
+            self.assertEqual([p.id for p in pumps], ["P1", "P2", "P3", "P4", "P5", "P6", "CP", "P8"])
+            self.assertEqual([pump_kind(p) for p in pumps[:2]], ["switch", "select"])
+            for pump in pumps[2:]:
+                self.assertEqual(pump_kind(pump), "binary_sensor")
+                with self.assertRaisesRegex(ValueError, "read-only"):
+                    await pump.toggle()
+        self.assertEqual(self.spa.request.await_count, 2)
+
+    async def test_ambiguous_identity_never_selects_a_writable_device(self):
+        pump = {"type": "JET", "state": "OFF", "speed": "ONE_SPEED"}
+        payload = {"pumps": [
+            {**pump, "id": key}
+            for key in (None, True, "", ".", "..", "P1/", "P1?x", "P1#x", {}, [], "1", 1, "2", "03")
+        ] + [{"id": 2}, {**pump, "id": "4"}]}
+        self.spa.request.return_value = payload
+        for pumps in (SpaStateFull(self.spa, payload).pumps, await self.spa.get_pumps()):
+            self.assertEqual([p.id for p in pumps], ["03", 4])
+
+    async def test_partial_lights_and_missing_sensors(self):
+        payload = {
+            "sensors": None,
+            "lights": [
+                {"zone": 1, "intensity": 66, "mode": "ON", "color": {"red": 1}},
+                {"zone": 2, "intensity": 0, "mode": "NEW_MODE"},
+                {"zone": 3, "intensity": None},
+                {"zone": 4, "intensity": 101},
+                {"zone": 5, "intensity": False},
+                {"zone": 6, "intensity": "99"},
+                {"zone": 7, "intensity": 0},
+                {"zone": "7", "intensity": 50},
+            ],
+        }
+        self.spa.request.return_value = payload
+        full = await self.spa.get_status_full()
+        self.assertEqual(full.sensors, [])
+        for lights in (full.lights, await self.spa.get_lights()):
+            self.assertEqual([light.zone for light in lights], [1, 2])
+            self.assertIsNone(lights[0].white)
+            self.assertEqual(lights[1].mode.name, "UNKNOWN")
+
+    def test_incomplete_telemetry_and_filtration(self):
+        state = SpaStateFull(self.spa, {
+            "heatMode": "UNSUPPORTED", "online": "false", "locks": [],
+            "water": {"temperature": 37},
+            "primaryFiltration": {"startHour": 0, "status": "NEW", "lastUpdated": "bad", "mode": []},
+            "secondaryFiltration": {"status": "ACTIVE", "mode": "OTHER"},
+            "sensors": [
+                {"name": "{cover-door}", "address": "AB:CD", "magnet": "false"},
+                {"name": None, "address": "X"},
+            ],
+        })
+        self.assertIsNone(state.heat_mode)
+        self.assertIsNone(state.online)
+        self.assertEqual(state.water.temperature, 37)
+        self.assertEqual(state.primary_filtration.start_hour, 0)
+        self.assertIsNone(state.primary_filtration.status)
+        self.assertIsNone(state.primary_filtration.mode)
+        self.assertIsNone(state.primary_filtration.last_updated)
+        self.assertIsNone(state.secondary_filtration.mode)
+        self.assertEqual(state.secondary_filtration.status.name, "ACTIVE")
+        self.assertEqual(len(state.sensors), 1)
+        self.assertIsNone(state.sensors[0].magnet)
+
+    async def test_invalid_faults_cannot_signal_clear(self):
+        for value in (None, False, True, "", "0", 0.0, -1, []):
+            self.assertIsNone(SpaStateFull(self.spa, {"errorCode": value}).error_code)
+        self.assertEqual(SpaStateFull(self.spa, {"errorCode": 0}).error_code, 0)
+        self.assertEqual(SpaStateFull(self.spa, {"errorCode": 19}).error_code, 19)
+        self.spa.request.return_value = {"content": [None, {"code": 19}]}
+        with self.assertRaises(APIError):
+            await self.spa.get_errors()
+        self.spa.request.return_value["content"].append({
+            "code": 19, "title": "Fault", "description": "Example", "active": True,
+            "errorType": "TEST", "createdAt": "2026-11-20T09:00:00Z", "updatedAt": "2026-11-20T09:30:00Z",
+        })
+        self.assertEqual([e.code for e in await self.spa.get_errors()], [19])
+
+    async def test_missing_collections_are_not_successful_targeted_reads(self):
+        for method in (self.spa.get_reminders, self.spa.get_pumps, self.spa.get_lights, self.spa.get_errors):
+            for raw in (None, {}, {"pumps": None, "lights": None, "reminders": None, "content": {}}):
+                self.spa.request.return_value = raw
+                with self.assertRaises(APIError):
+                    await method()
+        self.spa.request.return_value = {"reminders": []}
+        self.assertEqual(await self.spa.get_reminders(), [])
+        self.spa.request.return_value = {"reminders": [
+            None, {"id": "missing"}, {"id": "filter", "name": "Filter", "remainingDuration": 0},
+        ]}
+        self.assertEqual([r.id for r in await self.spa.get_reminders()], ["filter"])

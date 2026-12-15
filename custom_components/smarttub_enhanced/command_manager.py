@@ -21,7 +21,8 @@ READ_SECONDS = 5.0
 DEBOUNCE_SECONDS = 3.0
 OPTION_DEBOUNCE = "command_debounce_seconds"
 OPTION_CONFIRM = "command_confirmation_seconds"
-FAILURES = ("preflight_failed", "write_unconfirmed", "confirmation_timeout", "previous_unconfirmed")
+UNCONFIRMED = ("write_unconfirmed", "confirmation_timeout", "unexpected_readback")
+FAILURES = ("preflight_failed", "previous_unconfirmed", *UNCONFIRMED)
 FULL_GUARD_SECONDS = 5.0
 KINDS = ("pumps", "lights", "config")
 CONFIG_TEMPERATURE = "setTemperature"
@@ -47,6 +48,16 @@ class Request:
     ready: float
     submitted: float = field(default_factory=monotonic)
     light_method: str = "combined"
+    pump_identity: tuple[str, str] | None = None
+    pump_start: str | None = None
+
+    def matches_pump(self, pump) -> bool:
+        """A queued toggle must still refer to the same type and capability."""
+        return (
+            pump is not None
+            and pump.id == self.key
+            and (pump.type.name, pump.speed) == self.pump_identity
+        )
 
 
 class CommandManager:
@@ -78,6 +89,7 @@ class CommandManager:
         self.details = {}
         self.history = deque(maxlen=100)
         self.commissioning = None
+        self.reload_pending = False
         self.confirmation_delays: dict[str, float] = {}
         self.last_unconfirmed_at: datetime | None = None
 
@@ -94,9 +106,9 @@ class CommandManager:
         )
 
     def observe_full(self, kind, values, revision):
-        """Merge a fullStatus snapshot for pumps or lights."""
+        """Replace the inventory only when a full snapshot is safe to accept."""
         if self._accept_full(kind, revision):
-            self.confirmed[kind].update(values)
+            self.confirmed[kind] = dict(values)
         return dict(self.confirmed[kind])
 
     async def async_observe_config(self, state, revision) -> None:
@@ -256,6 +268,10 @@ class CommandManager:
 
     def submit(self, kind, key, target, *, light_method="combined"):
         """Publish requested state before starting any network operation."""
+        if self.reload_pending:
+            raise ValueError("SmartTub configuration reload pending")
+        if kind in ("pumps", "lights") and key not in self.confirmed[kind]:
+            raise ValueError("Equipment is unavailable")
         if kind == "lights" and self.commissioning is not None:
             raise ValueError("Lighting commissioning is active")
         if kind == "config":
@@ -274,6 +290,8 @@ class CommandManager:
                 raise ValueError("Pump is read-only")
         ready = monotonic() + (DEBOUNCE_SECONDS if self.debounce is None else self.debounce)
         request = Request(key, target, ready, light_method=light_method)
+        if kind == "pumps":
+            request.pump_identity = (pump.type.name, pump.speed)
         self._revision[kind] += 1
         self._queue[kind][key] = request
         self._pending[kind][key] = request
@@ -284,12 +302,35 @@ class CommandManager:
         if task is None or task.done():
             self._tasks[kind] = self._spawn(self._run(kind), f"smarttub_{kind}_commands")
 
-    async def _read(self, kind):
-        """Read pumps or lights and update their targeted state."""
+    async def _fetch(self, kind):
+        """Read targeted state without publishing an unverified preflight sample."""
         async with asyncio.timeout(READ_SECONDS):
             values = await (self.spa.get_pumps() if kind == "pumps" else self.spa.get_lights())
         key_name = "id" if kind == "pumps" else "zone"
-        fresh = {getattr(item, key_name): item for item in values}
+        return {getattr(item, key_name): item for item in values}
+
+    async def _read(self, kind, *, pump_preflight: Request | None = None):
+        """Read pumps or lights and update their targeted state."""
+        fresh = await self._fetch(kind)
+        if pump_preflight is not None:
+            key = pump_preflight.key
+            previous = self.confirmed[kind].get(key)
+            first = fresh.get(key)
+            # The toggle endpoint would reverse a repeated absolute command if
+            # a single stale preflight sample were allowed to authorize a write.
+            if pump_preflight.matches_pump(first) and (
+                previous is None or previous.state.name != first.state.name
+            ):
+                await self._pause(kind, monotonic())
+                fresh = await self._fetch(kind)
+                second = fresh.get(key)
+                if (
+                    pump_preflight.matches_pump(second)
+                    and first.state.name != second.state.name
+                    and self._state(kind, second) != pump_preflight.target
+                ):
+                    # Keep the trusted cache and do not guess which state is current.
+                    raise ValueError("Inconsistent pump preflight")
         self.confirmed[kind].update(fresh)
         self._revision[kind] += 1
         self._guard_until[kind] = monotonic() + FULL_GUARD_SECONDS
@@ -344,8 +385,21 @@ class CommandManager:
                         count = 0
                     else:
                         item = fresh.get(request.key)
-                        detail["actual"] = self._serializable(kind, self._state(kind, item)) if item is not None else None
                         actual = self._state(kind, item) if item is not None else None
+                        detail["actual"] = self._serializable(kind, actual)
+                        if kind == "pumps" and request.pump_identity is not None:
+                            # The starting speed can linger while the cloud catches up.
+                            # Any third speed or changed hardware invalidates this step,
+                            # even if later samples would have matched.
+                            if not request.matches_pump(item):
+                                detail["unexpected_readback"] = "pump missing or capability changed"
+                            elif request.pump_start is not None and actual not in (
+                                request.pump_start, request.target
+                            ):
+                                detail["unexpected_readback"] = "unexpected pump speed"
+                            if "unexpected_readback" in detail:
+                                detail["readback_error"] = detail["unexpected_readback"]
+                                return False
                         if stable_actual:
                             count = (count + 1 if actual == previous else 1) if item is not None else 0
                             previous = actual
@@ -371,13 +425,17 @@ class CommandManager:
 
         # A fresh pump read is mandatory: toggle is not an absolute set command.
         # A light read also establishes a baseline and safely avoids duplicates.
+        unresolved = self._uncertain[kind].get(request.key)
         try:
-            fresh = await self._read(kind)
+            # Outstanding writes already require two matching reconciliation reads.
+            preflight = request if kind == "pumps" and unresolved is None else None
+            fresh = await self._read(kind, pump_preflight=preflight)
             if request.key not in fresh:
                 return "preflight_failed", "missing device"
+            if kind == "pumps" and not request.matches_pump(fresh[request.key]):
+                return "preflight_failed", "pump type or capability changed"
         except Exception as err:
             return "preflight_failed", self._error_label(err)
-        unresolved = self._uncertain[kind].get(request.key)
         if unresolved is not None:
             # A new explicit request is not permission to blindly repeat an
             # ambiguous earlier write. Establish its expected state first.
@@ -398,10 +456,8 @@ class CommandManager:
 
     def _preflight_outcome(self, kind, request, item):
         """Return an outcome if the requested action can finish without a write."""
-        if kind == "pumps":
-            expected_category = "select" if isinstance(request.target, str) else "switch"
-            if pump_kind(item) != expected_category:
-                return "preflight_failed", "pump type changed"
+        if kind == "pumps" and not request.matches_pump(item):
+            return "preflight_failed", "pump missing or capability changed"
         if self._matches(kind, request):
             return "already_confirmed", None
 
@@ -430,7 +486,13 @@ class CommandManager:
         self.details[f"{kind}:{request.key}"]["write_seconds"] = round(monotonic() - began, 3)
         if await self._confirm(kind, request):
             return ("confirmed_after_write_error" if write_error else "confirmed"), write_error
-        self._uncertain[kind][request.key] = request
+        return self._unconfirmed_pump(request, write_error)
+
+    def _unconfirmed_pump(self, step, write_error):
+        self._uncertain["pumps"][step.key] = step
+        problem = self.details[f"pumps:{step.key}"].get("unexpected_readback")
+        if problem:
+            return "unexpected_readback", write_error or problem
         return ("write_unconfirmed" if write_error else "confirmation_timeout"), write_error
 
     async def _read_config_status(self, key: str, detail: dict[str, Any]) -> ConfigValue | None:
@@ -629,11 +691,15 @@ class CommandManager:
             if self._pending[kind].get(request.key) is not request:
                 return "superseded", None
             pump = self.confirmed[kind].get(request.key)
-            if pump is None or pump_kind(pump) != "select":
+            if not request.matches_pump(pump):
                 return "preflight_failed", "pump type changed"
             if pump.state.name == request.target:
                 return "confirmed", None
             expected = next_speed(pump.state.name)
+            step = Request(
+                request.key, expected, request.ready,
+                pump_identity=request.pump_identity, pump_start=pump.state.name,
+            )
             write_error = None
             began = monotonic()
             try:
@@ -643,10 +709,8 @@ class CommandManager:
                 write_error = self._error_label(err)
 
             self.details[f"{kind}:{request.key}"]["write_seconds"] = round(monotonic() - began, 3)
-            step = Request(request.key, expected, request.ready)
             if not await self._confirm(kind, step):
-                self._uncertain[kind][request.key] = step
-                return ("write_unconfirmed" if write_error else "confirmation_timeout"), write_error
+                return self._unconfirmed_pump(step, write_error)
 
             if expected == request.target:
                 return ("confirmed_after_write_error" if write_error else "confirmed"), write_error
@@ -691,7 +755,7 @@ class CommandManager:
         self._active[kind].pop(request.key, None)
         if outcome in FAILURES:
             self._handle_failure(kind, request, outcome, error)
-        if outcome in ("write_unconfirmed", "confirmation_timeout"):
+        if outcome in UNCONFIRMED:
             self.last_unconfirmed_at = datetime.now(UTC)
         self._record_execution(kind, request, began, outcome, error)
         if (

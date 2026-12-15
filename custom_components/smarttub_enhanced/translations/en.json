@@ -282,7 +282,7 @@
   "options": {
     "abort": {
       "not_loaded": "The integration must be loaded before commissioning lights.",
-      "commands_pending": "Lighting commands or another commissioning session are active. Wait for them to finish, then reopen Configure.",
+      "commands_pending": "Lighting commands, unconfirmed writes, commissioning or a reload are outstanding. Resolve them before reopening Configure.",
       "no_light_zones": "No lighting zones were discovered.",
       "cancelled": "Commissioning cancelled. No profiles were saved. Check that the lights are off.",
       "cleanup_failed": "Commissioning cancelled; all-off cleanup could not be confirmed. Check the lights in the official app.",
@@ -290,6 +290,7 @@
       "command_settings_busy": "Commands, commissioning or unresolved writes are outstanding. Resolve them before changing settings."
     },
     "error": {
+      "lighting_save_busy": "Saving reloads all spas on this account. Wait for any commands or other commissioning sessions to finish and resolve unconfirmed writes. Your results are kept while this wizard remains active. Check all lights are off and try again.",
       "lights_not_off": "The API has not confirmed all discovered zones are off. Turn every light off in the official app, wait for readback and try again."
     },
     "step": {
@@ -386,6 +387,12 @@
     }
   },
   "exceptions": {
+    "incomplete_filtration": {
+      "message": "The spa has not reported complete filtration settings. Refresh the spa status and try again."
+    },
+    "reminder_unavailable": {
+      "message": "The selected reminder is no longer available. Refresh the maintenance reminders and try again."
+    },
     "refresh_failed": {
       "message": "Unable to refresh SmartTub data. Check connectivity and try again later."
     }

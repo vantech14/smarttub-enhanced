@@ -9,7 +9,7 @@ from pathlib import Path
 import sys
 from types import ModuleType, SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 path = Path(__file__).resolve().parents[1] / "custom_components/smarttub_enhanced/command_manager.py"
 package = ModuleType("smarttub_test")
@@ -105,6 +105,74 @@ class Commands(unittest.IsolatedAsyncioTestCase):
         self.manager.submit("pumps", "P1", True)
         await self.finish()
         self.assertEqual(len(self.spa.writes), 1)
+
+    async def test_stale_preflight_does_not_reverse_confirmed_on_or_off(self):
+        for target in (True, False):
+            with self.subTest(target=target):
+                stale = self.spa.pump()
+                self.manager.submit("pumps", "P1", target)
+                await self.finish()
+                self.assertEqual(self.spa.pump_on, target)
+                writes = len(self.spa.writes)
+                reads = AsyncMock(side_effect=[[stale], [self.spa.pump()]])
+                with patch.object(self.spa, "get_pumps", reads):
+                    self.manager.submit("pumps", "P1", target)
+                    await self.finish()
+                self.assertEqual(reads.await_count, 2)
+                self.assertEqual(len(self.spa.writes), writes)
+                self.assertEqual(self.manager.results["pumps:P1"], "already_confirmed")
+                self.assertEqual(self.manager.history[-1]["actual"], target)
+
+    async def test_panel_change_accepts_two_consistent_preflight_readings(self):
+        # A manual start after the last poll must still allow an explicit OFF.
+        self.spa.pump_on = True
+        reads = AsyncMock(wraps=self.spa.get_pumps)
+        with patch.object(self.spa, "get_pumps", reads):
+            self.manager.submit("pumps", "P1", False)
+            await self.finish()
+        self.assertEqual(reads.await_count, 4)  # two preflight and two post-write
+        self.assertEqual(len(self.spa.writes), 1)
+        self.assertFalse(self.spa.pump_on)
+
+    async def test_failed_preflight_recheck_keeps_trusted_pump_state(self):
+        stale = self.spa.pump()
+        stale.state.name = "HIGH"
+        self.spa.get_pumps = AsyncMock(side_effect=[[stale], TimeoutError()])
+        self.manager.submit("pumps", "P1", False)
+        await self.finish()
+        self.assertEqual(self.manager.results["pumps:P1"], "preflight_failed")
+        self.assertFalse(self.manager.displayed("pumps", "P1"))
+        self.assertEqual(self.spa.writes, [])
+
+    async def test_superseded_during_preflight_recheck_does_not_write(self):
+        self.spa.pump_on = True
+        reads = 0
+
+        async def read():
+            nonlocal reads
+            reads += 1
+            if reads == 2:
+                self.manager.submit("pumps", "P1", True)
+            return [self.spa.pump()]
+
+        self.spa.get_pumps = read
+        self.manager.submit("pumps", "P1", False)
+        await self.finish()
+        self.assertEqual(self.spa.writes, [])
+        self.assertEqual(self.manager.history[0]["result"], "superseded")
+        self.assertEqual(self.manager.results["pumps:P1"], "already_confirmed")
+
+    async def test_single_speed_changed_to_circulation_cannot_confirm(self):
+        changed = self.spa.pump()
+        changed.type.name = "CIRCULATION"
+        changed.state.name = "HIGH"
+        self.spa.get_pumps = AsyncMock(side_effect=[[self.spa.pump()], [changed], [changed]])
+        self.manager.submit("pumps", "P1", True)
+        await self.finish()
+        self.assertEqual(len(self.spa.writes), 1)
+        self.assertEqual(self.spa.get_pumps.await_count, 2)
+        self.assertEqual(self.manager.results["pumps:P1"], "unexpected_readback")
+        self.assertEqual(self.manager.unresolved_commands, ["pumps:P1"])
 
     async def test_uncertain_write_not_retried(self):
         self.spa.fail_write = True
@@ -340,10 +408,15 @@ class TwoSpeedSpa(Spa):
         super().__init__()
         self.speed = "OFF"
         self.unexpected = False
+        self.reads = []
 
-    def pump(self):
+    def pump(self, state=None):
         return SimpleNamespace(id="P1", type=SimpleNamespace(name="JET"),
-                               speed="TWO_SPEED", state=SimpleNamespace(name=self.speed))
+                               speed="TWO_SPEED", state=SimpleNamespace(name=state or self.speed))
+
+    async def get_pumps(self):
+        self.reads.append(self.speed)
+        return [self.pump()]
 
     async def request(self, method, path, body=None):
         self.writes.append((method, path, body))
@@ -355,12 +428,17 @@ class TwoSpeedSpa(Spa):
 
 class SpeedTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
-        self.spa = TwoSpeedSpa()
         self.poll_patch = patch.object(cm, "POLL_SECONDS", 0.005)
         self.poll_patch.start()
         self.addCleanup(self.poll_patch.stop)
+        self.setup_pump()
+
+    def setup_pump(self, speed="OFF"):
+        self.spa = TwoSpeedSpa()
+        self.spa.speed = speed
         self.manager = cm.CommandManager(self.spa, lambda: None,
-                                         lambda coro, name: asyncio.create_task(coro), debounce=0)
+                                         lambda coro, name: asyncio.create_task(coro),
+                                         debounce=0, confirmation=0.2)
         self.manager.observe_full("pumps", {"P1": self.spa.pump()}, self.manager.snapshot())
 
     async def finish(self):
@@ -375,14 +453,121 @@ class SpeedTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.spa.speed, "HIGH")
         self.assertEqual(self.manager.results["pumps:P1"], "confirmed")
 
+    async def test_each_speed_transition_confirms_each_stage(self):
+        for start, target, expected in (
+            ("OFF", "LOW", ["LOW"]),
+            ("OFF", "HIGH", ["LOW", "HIGH"]),
+            ("LOW", "HIGH", ["HIGH"]),
+            ("LOW", "OFF", ["HIGH", "OFF"]),
+            ("HIGH", "OFF", ["OFF"]),
+            ("HIGH", "LOW", ["OFF", "LOW"]),
+        ):
+            with self.subTest(start=start, target=target):
+                self.setup_pump(start)
+                self.manager.submit("pumps", "P1", target)
+                await self.finish()
+                self.assertEqual(len(self.spa.writes), len(expected))
+                self.assertEqual(self.spa.reads, [start] + [speed for speed in expected for _ in range(2)])
+                self.assertEqual(self.manager.results["pumps:P1"], "confirmed")
+
     async def test_unexpected_intermediate_stops(self):
         self.spa.unexpected = True
-        with patch.object(cm, "CONFIRM_SECONDS", 0.025), patch.object(cm, "POLL_SECONDS", 0.005):
-            self.manager.submit("pumps", "P1", "LOW")
-            await self.finish()
+        self.manager.submit("pumps", "P1", "LOW")
+        await self.finish()
         self.assertEqual(len(self.spa.writes), 1)
         self.assertEqual(self.manager.displayed("pumps", "P1"), "HIGH")
-        self.assertEqual(self.manager.results["pumps:P1"], "confirmation_timeout")
+        self.assertEqual(self.manager.results["pumps:P1"], "unexpected_readback")
+
+    async def test_transient_unexpected_speed_stops_before_second_toggle(self):
+        reads = AsyncMock(side_effect=[
+            [self.spa.pump(state)] for state in ("OFF", "HIGH", "LOW", "LOW", "HIGH", "HIGH")
+        ])
+        with patch.object(self.spa, "get_pumps", reads):
+            self.manager.submit("pumps", "P1", "HIGH")
+            await self.finish()
+        self.assertEqual(reads.await_count, 2)
+        self.assertEqual(len(self.spa.writes), 1)
+        self.assertEqual(self.manager.results["pumps:P1"], "unexpected_readback")
+        self.assertEqual(self.manager.unresolved_commands, ["pumps:P1"])
+        self.assertIsNotNone(self.manager.last_unconfirmed_at)
+        # A new explicit request must first establish the previous LOW step.
+        self.manager.submit("pumps", "P1", "HIGH")
+        await self.finish()
+        self.assertEqual(self.spa.reads, ["LOW", "LOW", "LOW", "HIGH", "HIGH"])
+        self.assertEqual(len(self.spa.writes), 2)
+        self.assertEqual(self.manager.results["pumps:P1"], "confirmed")
+        self.assertEqual(self.manager.unresolved_commands, [])
+
+    async def test_capability_or_identity_change_stops_mid_sequence(self):
+        for change in ("CIRCULATION", "BLOWER", "ONE_SPEED", "UNKNOWN", "other_id"):
+            with self.subTest(change=change):
+                self.setup_pump()
+                changed = self.spa.pump("LOW")
+                if change == "other_id":
+                    changed.id = "P2"
+                elif change in ("BLOWER", "CIRCULATION"):
+                    changed.type.name = change
+                else:
+                    changed.speed = change
+                normal = self.spa.pump("LOW")
+                self.spa.get_pumps = AsyncMock(side_effect=[
+                    [self.spa.pump()], [normal], [changed], [normal], [normal]
+                ])
+                self.manager.submit("pumps", "P1", "HIGH")
+                await self.finish()
+                self.assertEqual(self.spa.get_pumps.await_count, 3)
+                self.assertEqual(len(self.spa.writes), 1)
+                self.assertEqual(self.manager.results["pumps:P1"], "unexpected_readback")
+                self.assertEqual(self.manager.unresolved_commands, ["pumps:P1"])
+
+    async def test_inconsistent_preflight_never_stages_a_toggle(self):
+        self.spa.get_pumps = AsyncMock(side_effect=[
+            [self.spa.pump("LOW")], [self.spa.pump("OFF")]
+        ])
+        self.manager.submit("pumps", "P1", "HIGH")
+        await self.finish()
+        self.assertEqual(self.spa.writes, [])
+        self.assertEqual(self.manager.results["pumps:P1"], "preflight_failed")
+
+    async def test_superseded_high_stops_at_confirmed_low(self):
+        read = self.spa.get_pumps
+
+        async def supersede():
+            if len(self.spa.reads) == 1:
+                self.manager.submit("pumps", "P1", "LOW")
+            return await read()
+
+        self.spa.get_pumps = supersede
+        self.manager.submit("pumps", "P1", "HIGH")
+        await self.finish()
+        self.assertEqual(len(self.spa.writes), 1)
+        self.assertEqual(self.spa.speed, "LOW")
+        self.assertEqual(self.manager.history[0]["result"], "superseded")
+        self.assertEqual(self.manager.results["pumps:P1"], "already_confirmed")
+
+    async def test_lagging_start_state_is_allowed_until_confirmed(self):
+        initial = self.spa.pump()
+        low = self.spa.pump("LOW")
+        self.spa.get_pumps = AsyncMock(side_effect=[[initial], [initial], [low], [low]])
+        self.manager.submit("pumps", "P1", "LOW")
+        await self.finish()
+        self.assertEqual(self.spa.get_pumps.await_count, 4)
+        self.assertEqual(len(self.spa.writes), 1)
+        self.assertEqual(self.manager.results["pumps:P1"], "confirmed")
+
+    async def test_ambiguous_intermediate_write_never_repeats_toggle(self):
+        write = self.spa.request
+
+        async def lost_response(*args):
+            await write(*args)
+            raise TimeoutError
+
+        self.spa.request = lost_response
+        self.manager.submit("pumps", "P1", "HIGH")
+        await self.finish()
+        self.assertEqual(len(self.spa.writes), 1)
+        self.assertEqual(self.spa.speed, "LOW")
+        self.assertEqual(self.manager.results["pumps:P1"], "write_unconfirmed")
 
     async def test_no_write_when_already_at_speed(self):
         self.manager.submit("pumps", "P1", "OFF")

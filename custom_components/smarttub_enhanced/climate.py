@@ -112,7 +112,7 @@ class SmartTubThermostat(SmartTubEntity, ClimateEntity):
     @override
     def hvac_action(self) -> HVACAction | None:
         """Return the current running hvac operation."""
-        return HVAC_ACTIONS.get(self.spa_status.heater)
+        return HVAC_ACTIONS.get(getattr(self.spa_status, "heater", None))
 
     @override
     async def async_set_hvac_mode(self, hvac_mode: HVACMode) -> None:
@@ -135,7 +135,8 @@ class SmartTubThermostat(SmartTubEntity, ClimateEntity):
     @override
     def native_current_temperature(self) -> float | None:
         """Return the current water temperature."""
-        return self.spa_status.water.temperature
+        water = getattr(self.spa_status, "water", None)
+        return water.temperature if water is not None else None
 
     @property
     @override

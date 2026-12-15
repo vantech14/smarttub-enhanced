@@ -192,8 +192,13 @@ class CommissioningSession:
     def acquire(self):
         manager = self.manager
         task = manager._tasks.get("lights")
-        if (manager.commissioning is not None or manager._pending["lights"]
-                or (task is not None and not task.done())):
+        if (
+            manager.reload_pending
+            or manager.commissioning is not None
+            or manager._pending["lights"]
+            or manager._uncertain["lights"]
+            or (task is not None and not task.done())
+        ):
             return False
         manager.commissioning = self
         manager._revision["lights"] += 1

@@ -1,6 +1,8 @@
 """Read-only import of explicitly selected, disabled legacy SmartTub data."""
 from datetime import datetime, timezone
 import hashlib
+import json
+from pathlib import Path
 
 from homeassistant.exceptions import ConfigEntryNotReady
 from homeassistant.helpers.storage import Store
@@ -25,6 +27,43 @@ def history_key(domain, entry_id, spa_id, kind):
     return f"{domain}.{entry_id}.{spa_key}.{kind}"
 
 
+def _read_history(store: Store) -> dict | None:
+    """Read a storage envelope in the executor, without recovery or migration writes.
+
+    Store.async_load can rename corrupt files even for read-only stores. Reading
+    the file also ensures verification sees persisted data, never a pending save.
+    """
+    try:
+        envelope = json.loads(Path(store.path).read_bytes())
+    except FileNotFoundError:
+        return None
+    if (
+        not isinstance(envelope, dict)
+        or envelope.get("key") != store.key
+        or type(envelope.get("version")) is not int
+        or envelope["version"] != store.version
+        or type(envelope.get("minor_version", 1)) is not int
+        or envelope.get("minor_version", 1) < 1
+        or not isinstance(envelope.get("data"), dict)
+    ):
+        raise ValueError("Invalid SmartTub history envelope")
+    return envelope["data"]
+
+
+def _validate_history(kind: str, raw: dict) -> dict:
+    """Accept compatible minor revisions only if all records can be restored."""
+    if kind == "energy":
+        return EnergyLedger.restore(
+            raw, datetime.now(timezone.utc).date(), ENERGY_CONVERSION_FACTOR
+        ).export()
+    if not isinstance(raw.get("rates"), list):
+        raise ValueError("Invalid thermal history")
+    history = ThermalHistory(raw)
+    if len(history.rates) != len(raw["rates"]):
+        raise ValueError("Invalid thermal history records")
+    return history.export()
+
+
 async def async_import_history(hass, entry, spas, account_id):
     """Copy legacy history once per destination; never overwrite or delete source."""
     legacy_id = entry.data.get(LEGACY_ENTRY_ID)
@@ -37,22 +76,35 @@ async def async_import_history(hass, entry, spas, account_id):
     if legacy is None:
         raise ConfigEntryNotReady("The selected legacy SmartTub entry is missing or no longer disabled")
     try:
-        for spa in spas:
+        spa_ids = [spa.id for spa in spas]
+        if (
+            not spa_ids
+            or any(type(key) not in (str, int) or not str(key).strip() for key in spa_ids)
+            or len(set(map(str, spa_ids))) != len(spa_ids)
+        ):
+            raise ValueError("Incomplete SmartTub spa inventory")
+        for spa_id in spa_ids:
             for kind in ("energy", "thermal"):
-                dest = Store(hass, 1, history_key(DOMAIN, entry.entry_id, spa.id, kind), atomic_writes=True)
-                if await dest.async_load() is not None:
+                dest = Store(
+                    hass, 1, history_key(DOMAIN, entry.entry_id, spa_id, kind),
+                    atomic_writes=True,
+                )
+                existing = await hass.async_add_executor_job(_read_history, dest)
+                if existing is not None:
+                    _validate_history(kind, existing)
                     continue
-                source = Store(hass, 1, history_key(LEGACY_DOMAIN, legacy.entry_id, spa.id, kind))
-                raw = await source.async_load()
+                source = Store(
+                    hass, 1, history_key(LEGACY_DOMAIN, legacy.entry_id, spa_id, kind),
+                    read_only=True,
+                )
+                raw = await hass.async_add_executor_job(_read_history, source)
                 if raw is None:
                     continue
-                if kind == "energy":
-                    raw = EnergyLedger.restore(raw, datetime.now(timezone.utc).date(), ENERGY_CONVERSION_FACTOR).export()
-                else:
-                    if not isinstance(raw, dict) or not isinstance(raw.get("rates"), list):
-                        raise ValueError("Invalid legacy thermal history")
-                    raw = ThermalHistory(raw).export()
-                await dest.async_save(raw)
+                payload = _validate_history(kind, raw)
+                await dest.async_save(payload)
+                # HA logs some write errors without raising them to the caller.
+                if await hass.async_add_executor_job(_read_history, dest) != payload:
+                    raise ValueError("Could not verify SmartTub history copy")
         # Consume the import request only after every copy completes. Retries
         # skip already copied stores and never reimport after a deliberate reset.
         data = dict(entry.data)

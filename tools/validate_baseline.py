@@ -1,9 +1,10 @@
 """Static checks for the independent SmartTub Enhanced integration."""
 import ast
 import json
-import re
 from pathlib import Path
 import sys
+
+import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 COMPONENT = ROOT / "custom_components" / "smarttub_enhanced"
@@ -11,19 +12,25 @@ assert sys.version_info >= (3, 14, 2), "Use Python >=3.14.2 for target HA"
 manifest = json.loads((COMPONENT / "manifest.json").read_text())
 assert manifest["domain"] == "smarttub_enhanced"
 assert manifest["version"]
-# The UI action target must match the independent integration domain.
-service_yaml = (COMPONENT / "services.yaml").read_text(encoding="utf-8")
-actions = re.findall(r"^([a-z_]+):\s*$", service_yaml, re.MULTILINE)
-assert actions, "No action definitions found"
-for action in actions:
-    match = re.search(rf"^{action}:\s*\n((?:[ \t].*\n|\n)*)", service_yaml, re.MULTILINE)
-    assert match is not None, action
-    selectors = re.findall(r"^\s+integration:\s*([^\s#]+)", match.group(1), re.MULTILINE)
-    assert selectors == [manifest["domain"]], (action, selectors)
+# Keep each UI selector scoped to its entity platform and action capability.
+actions = yaml.safe_load((COMPONENT / "services.yaml").read_text(encoding="utf-8"))
+platforms = {
+    "set_primary_filtration": "sensor",
+    "set_secondary_filtration": "sensor",
+    "snooze_reminder": "binary_sensor",
+    "reset_reminder": "binary_sensor",
+}
+assert actions.keys() == platforms.keys(), actions.keys()
+for action, platform in platforms.items():
+    selector = actions[action]["target"]["entity"]
+    assert selector["integration"] == manifest["domain"], action
+    assert selector["domain"] == platform, action
+    assert selector["capabilities"]["smarttub_enhanced_actions"] == [action], action
 assert "python-smarttub" not in " ".join(manifest["requirements"]).lower()
 assert (COMPONENT / "api" / "LICENSE").read_bytes() == (ROOT / "upstream/python-smarttub/LICENSE").read_bytes()
-for name in ("__init__.py", "__main__.py"):
-    assert (COMPONENT / "api" / name).read_bytes() == (ROOT / "upstream/python-smarttub/smarttub" / name).read_bytes(), name
+assert (COMPONENT / "api/__init__.py").read_bytes() == (ROOT / "upstream/python-smarttub/smarttub/__init__.py").read_bytes()
+# Keep the upstream command-line client outside the Home Assistant package.
+assert not (COMPONENT / "api/__main__.py").exists()
 if manifest["version"] in ("0.1.0", "0.2.0", "0.3.0", "0.4.0"):
     assert (COMPONENT / "api/api.py").read_bytes() == (ROOT / "upstream/python-smarttub/smarttub/api.py").read_bytes()
 # Starting with 0.5.0, api.py intentionally differs: unknown-light-mode tolerance.

@@ -11,6 +11,7 @@ from homeassistant.components.binary_sensor import (
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.const import EntityCategory
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
@@ -22,8 +23,8 @@ from .const import (
     ATTR_REMINDER_DAYS,
     ATTR_REMINDERS,
     ATTR_SENSORS,
-    ATTR_STATUS,
     DOMAIN,
+    SmartTubService,
 )
 from .controller import SmartTubConfigEntry
 from .pump_model import pump_kind
@@ -72,11 +73,21 @@ async def async_setup_entry(
         entities.append(SmartTubApiConnected(coordinator, spa, controller.communication[spa.id]))
         entities.append(SmartTubStaleResponse(coordinator, spa, controller.freshness[spa.id]))
         reminders = controller.reminder_coordinators[spa.id]
-        reminders.async_when_ready(
-            lambda spa=spa, reminders=reminders: async_add_entities([
-                SmartTubReminder(reminders, spa, reminder)
-                for reminder in reminders.data[ATTR_REMINDERS].values()
-            ])
+        reminders.async_discover_items(
+            ATTR_REMINDERS, async_add_entities,
+            lambda reminder, spa=spa, reminders=reminders: SmartTubReminder(reminders, spa, reminder),
+        )
+        coordinator.async_discover_items(
+            ATTR_PUMPS, async_add_entities,
+            lambda pump, coordinator=coordinator, manager=controller.commands[spa.id]:
+                SmartTubPumpStatus(coordinator, pump, manager)
+                if pump_kind(pump) == "binary_sensor" else None,
+        )
+        coordinator.async_discover_items(
+            ATTR_SENSORS, async_add_entities,
+            lambda sensor, spa=spa, coordinator=coordinator:
+                SmartTubCoverSensor(coordinator, spa, sensor)
+                if sensor.name.strip("{}").startswith("cover-") else None,
         )
     async_add_entities(entities)
 
@@ -84,17 +95,6 @@ async def async_setup_entry(
         entities = []
         entities.append(SmartTubOnline(coordinator, spa))
         entities.append(SmartTubError(coordinator, spa))
-        entities.extend(
-            SmartTubPumpStatus(coordinator, pump, controller.commands[spa.id])
-            for pump in coordinator.data[ATTR_PUMPS].values()
-            if pump_kind(pump) == "binary_sensor"
-        )
-        for sensor in coordinator.data[ATTR_SENSORS].values():
-            name = sensor.name.strip("{}")
-            if name.startswith("cover-"):
-                entities.append(
-                    SmartTubCoverSensor(coordinator, spa, sensor)
-                )
 
         return entities
 
@@ -174,14 +174,20 @@ class SmartTubOnline(SmartTubOnboardSensorBase, BinarySensorEntity):
 
     @property
     @override
-    def is_on(self) -> bool:
-        """Return true if the binary sensor is on."""
-        return self._state is True
+    def is_on(self) -> bool | None:
+        """Only report offline when the spa explicitly says so."""
+        value = self._state
+        return value if isinstance(value, bool) else None
 
 
 class SmartTubReminder(SmartTubEntity, BinarySensorEntity):
     """Reminders for maintenance actions."""
 
+    _attr_capability_attributes = {
+        "smarttub_enhanced_actions": [
+            SmartTubService.SNOOZE_REMINDER, SmartTubService.RESET_REMINDER
+        ]
+    }
     _attr_device_class = BinarySensorDeviceClass.PROBLEM
     _attr_translation_key = "reminder"
 
@@ -205,36 +211,46 @@ class SmartTubReminder(SmartTubEntity, BinarySensorEntity):
 
     @property
     def available(self) -> bool:
-        return super().available and self.reminder_id in self.coordinator.data[ATTR_REMINDERS]
+        return super().available and self.reminder is not None
 
     @property
-    def reminder(self) -> SpaReminder:
+    def reminder(self) -> SpaReminder | None:
         """Return the underlying SpaReminder object for this entity."""
-        return self.coordinator.data[ATTR_REMINDERS][self.reminder_id]
+        return (self.coordinator.data.get(ATTR_REMINDERS) or {}).get(self.reminder_id)
+
+    def _require_reminder(self) -> SpaReminder:
+        if (reminder := self.reminder) is None:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN, translation_key="reminder_unavailable"
+            )
+        return reminder
 
     @property
     @override
-    def is_on(self) -> bool:
+    def is_on(self) -> bool | None:
         """Return whether the specified maintenance action needs to be taken."""
-        return self.reminder.remaining_days == 0
+        days = getattr(self.reminder, "remaining_days", None)
+        return days == 0 if type(days) is int else None
 
     @property
     @override
     def extra_state_attributes(self) -> dict[str, Any]:
         """Return the state attributes."""
+        if (reminder := self.reminder) is None:
+            return {}
         return {
-            ATTR_REMINDER_SNOOZED: self.reminder.snoozed,
-            ATTR_REMINDER_DAYS: self.reminder.remaining_days,
+            ATTR_REMINDER_SNOOZED: reminder.snoozed,
+            ATTR_REMINDER_DAYS: reminder.remaining_days,
         }
 
     async def async_snooze(self, days):
         """Snooze this reminder for the specified number of days."""
-        await self.reminder.snooze(days)
+        await self._require_reminder().snooze(days)
         await self.coordinator.async_request_refresh()
 
     async def async_reset(self, days):
         """Dismiss this reminder, and reset it to the specified number of days."""
-        await self.reminder.reset(days)
+        await self._require_reminder().reset(days)
         await self.coordinator.async_request_refresh()
 
 
@@ -261,17 +277,17 @@ class SmartTubError(SmartTubEntity, BinarySensorEntity):
         )
 
     @property
-    def error_code(self) -> int:
-        """Return the error code currently reported by the spa (0 if none)."""
-        status = self.coordinator.data[ATTR_STATUS]
-        return getattr(status, "error_code", None) or 0
+    def error_code(self) -> int | None:
+        """Only an explicit zero means all clear."""
+        code = getattr(self.spa_status, "error_code", None)
+        return code if type(code) is int and code >= 0 else None
 
     @property
     def error(self) -> SpaError | None:
         """Return the SpaError for the current error code, if known."""
         if not (code := self.error_code):
             return None
-        errors: list[SpaError] = self.coordinator.data[ATTR_ERRORS]
+        errors: list[SpaError] = self.coordinator.data.get(ATTR_ERRORS) or []
         matches = [error for error in errors if error.code == code]
         return next((error for error in matches if error.active), None) or next(
             iter(matches), None
@@ -279,9 +295,10 @@ class SmartTubError(SmartTubEntity, BinarySensorEntity):
 
     @property
     @override
-    def is_on(self) -> bool:
+    def is_on(self) -> bool | None:
         """Return true if an error is signaled."""
-        return self.error_code != 0
+        code = self.error_code
+        return code != 0 if code is not None else None
 
     @property
     @override
@@ -310,11 +327,10 @@ class SmartTubCoverSensor(SmartTubExternalSensorBase, BinarySensorEntity):
 
     @property
     @override
-    def is_on(self) -> bool:
-        """Return False if the cover is closed, True if open."""
-        # magnet is True when the cover is closed, False when open
-        # device class OPENING wants True to mean open, False to mean closed
-        return not self.sensor.magnet
+    def is_on(self) -> bool | None:
+        """A detected magnet means closed. Missing telemetry means unknown."""
+        magnet = getattr(self.sensor, "magnet", None)
+        return not magnet if isinstance(magnet, bool) else None
 
 
 class SmartTubPumpStatus(SmartTubEntity, BinarySensorEntity):
@@ -335,5 +351,13 @@ class SmartTubPumpStatus(SmartTubEntity, BinarySensorEntity):
 
     @property
     @override
-    def is_on(self) -> bool:
+    def available(self) -> bool:
+        pump = self.commands.confirmed[ATTR_PUMPS].get(self.pump_id)
+        return super().available and pump_kind(pump) == "binary_sensor"
+
+    @property
+    @override
+    def is_on(self) -> bool | None:
+        if not self.available:
+            return None
         return self.commands.actual(ATTR_PUMPS, self.pump_id).state != SpaPump.PumpState.OFF

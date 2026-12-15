@@ -5,6 +5,8 @@ SPEEDS = ("OFF", "LOW", "HIGH")
 
 def pump_kind(pump):
     """Choose one entity type per physical pump; unknown hardware is read-only."""
+    if pump is None:
+        return None
     if pump.type.name == "CIRCULATION":
         return "binary_sensor"
     if pump.type.name not in ("JET", "BLOWER"):

@@ -34,9 +34,11 @@ async def async_setup_entry(
 
     controller = entry.runtime_data
 
-    def discover(spa, coordinator):
-        return [
-            SmartTubLight(
+    for spa in controller.spas:
+        coordinator = controller.coordinators[spa.id]
+
+        def discover(light, coordinator=coordinator, spa=spa):
+            return SmartTubLight(
                 coordinator, light, controller.commands[spa.id],
                 profile_for(entry.options, spa.id, light.zone),
                 repeated_zone_type=sum(
@@ -44,10 +46,8 @@ async def async_setup_entry(
                     for other in coordinator.data[ATTR_LIGHTS].values()
                 ) > 1,
             )
-            for light in coordinator.data[ATTR_LIGHTS].values()
-        ]
 
-    controller.async_discover(async_add_entities, discover)
+        coordinator.async_discover_items(ATTR_LIGHTS, async_add_entities, discover)
 
 
 class SmartTubLight(SmartTubEntity, LightEntity):
@@ -86,6 +86,8 @@ class SmartTubLight(SmartTubEntity, LightEntity):
     @property
     @override
     def extra_state_attributes(self) -> dict:
+        if self.light is None:
+            return {}
         capability = self.profile.capability(self.displayed[0].name)
         return {**self.commands.entity_attributes(ATTR_LIGHTS, self.light_zone),
                 "effect_dimming": capability.dimming,
@@ -96,9 +98,13 @@ class SmartTubLight(SmartTubEntity, LightEntity):
                 "effect_dimming_profiles": {mode: self.profile.capability(mode).dimming for mode in self.profile.modes}}
 
     @property
-    def light(self) -> SpaLight:
+    def light(self) -> SpaLight | None:
         """Return the underlying SpaLight object for this entity."""
-        return self.commands.actual(ATTR_LIGHTS, self.light_zone)
+        return self.commands.confirmed[ATTR_LIGHTS].get(self.light_zone)
+
+    @property
+    def available(self) -> bool:
+        return super().available and self.light is not None
 
     @property
     def displayed(self):
@@ -110,6 +116,8 @@ class SmartTubLight(SmartTubEntity, LightEntity):
         """An effect can limit controls without changing supported_color_modes."""
         if not self.profile.has_dimming:
             return ColorMode.ONOFF
+        if self.light is None:
+            return ColorMode.BRIGHTNESS
         mode, level = self.displayed
         # Preserve the zone's normal capabilities while off. Only an active
         # effect with limited controls changes the active colour mode.
@@ -124,7 +132,7 @@ class SmartTubLight(SmartTubEntity, LightEntity):
         """Return the brightness of this light between 0..255."""
 
         # SmartTub intensity is 0..100
-        if self.color_mode == ColorMode.ONOFF:
+        if self.light is None or self.color_mode == ColorMode.ONOFF:
             return None
         return self._smarttub_to_hass_brightness(self.displayed[1])
 
@@ -140,9 +148,9 @@ class SmartTubLight(SmartTubEntity, LightEntity):
 
     @property
     @override
-    def is_on(self) -> bool:
+    def is_on(self) -> bool | None:
         """Return true if the light is on."""
-        return self.displayed[1] > 0
+        return self.displayed[1] > 0 if self.light is not None else None
 
     @property
     @override
@@ -177,7 +185,7 @@ class SmartTubLight(SmartTubEntity, LightEntity):
     def _remember_confirmed(self):
         """Remember an actually reported supported on-mode, never an unknown mode."""
         light = self.light
-        if light.intensity > 0 and light.mode.name in self.profile.modes:
+        if light is not None and light.intensity > 0 and light.mode.name in self.profile.modes:
             self._last_mode = light.mode.name
             self._last_intensity = self._smarttub_to_hass_brightness(light.intensity)
 
@@ -190,6 +198,8 @@ class SmartTubLight(SmartTubEntity, LightEntity):
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn the light on."""
 
+        if self.light is None:
+            raise HomeAssistantError("Lighting zone is unavailable")
         if self.commands.commissioning is not None:
             raise HomeAssistantError("Lighting commissioning is active")
         if not self.profile.modes:
@@ -231,6 +241,8 @@ class SmartTubLight(SmartTubEntity, LightEntity):
     @override
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Turn the light off."""
+        if self.light is None:
+            raise HomeAssistantError("Lighting zone is unavailable")
         if self.commands.commissioning is not None:
             raise HomeAssistantError("Lighting commissioning is active")
         self._remember_confirmed()

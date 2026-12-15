@@ -6,10 +6,12 @@ from enum import Enum
 from math import ceil
 import json
 import logging
+import re
 from typing import List
 from time import monotonic
 
-from ..thermal_tracking import stamp
+from ..pump_model import pump_kind
+from ..thermal_tracking import stamp, valid_temperature
 from ..telemetry import endpoint_label, error_label
 
 import aiohttp
@@ -17,6 +19,45 @@ import dateutil.parser
 from inflection import underscore
 
 logger = logging.getLogger(__name__)
+
+
+def _valid_resource_id(value):
+    """Only unambiguous IDs safe for a single resource path segment."""
+    return (type(value) is int and value >= 0) or (
+        isinstance(value, str)
+        and value not in (".", "..")
+        and re.fullmatch(r"[A-Za-z0-9_.:-]+", value) is not None
+    )
+
+
+def _equipment(spa, rows, key, factory):
+    """Parse optional devices independently, rejecting every copy of duplicate IDs."""
+    if not isinstance(rows, list):
+        return []
+    unique = {}
+    for row in rows:
+        if not isinstance(row, dict) or not _valid_resource_id(identity := row.get(key)):
+            continue
+        # The same endpoint can report an ID as 1 or "1". Preserve IDs like
+        # "01" since rewriting them would also change the target URL.
+        if isinstance(identity, str) and re.fullmatch(r"0|[1-9][0-9]*", identity):
+            try:
+                identity = int(identity)
+            except ValueError:
+                continue
+            row = {**row, key: identity}
+        unique[identity] = row if identity not in unique else None
+
+    devices = []
+    for row in unique.values():
+        if row is None:
+            continue
+        try:
+            devices.append(factory(spa, **row))
+        except (KeyError, TypeError, ValueError, OverflowError):
+            # Do not expose an unusable control or log raw device data.
+            logger.debug("Skipping malformed %s", factory.__name__)
+    return devices
 
 
 def retry_delay(value, now):
@@ -211,17 +252,50 @@ class Account:
         self.properties = properties
 
     async def get_spas(self):
-        return await asyncio.gather(
-            *[
-                self.get_spa(spa["id"])
-                for spa in (await self._api.request("GET", f"spas?ownerId={self.id}"))[
-                    "content"
-                ]
-            ]
-        )
+        """Require a consistent inventory before creating devices or importing history."""
+        path = f"spas?ownerId={self.id}"
+        ids = {}
+        page = 0
+        total = None
+        while True:
+            result = await self._api.request("GET", path if not page else f"{path}&page={page}")
+            if not isinstance(result, dict) or not isinstance(result.get("content"), list):
+                raise APIError("Invalid spa inventory")
+            rows = result["content"]
+            if result.get("number", page) != page or result.get("numberOfElements", len(rows)) != len(rows):
+                raise APIError("Incomplete spa inventory")
+            if "totalElements" in result:
+                count = result["totalElements"]
+                if type(count) is not int or count < 0 or (total is not None and total != count):
+                    raise APIError("Inconsistent spa inventory")
+                total = count
+            for row in rows:
+                spa_id = row.get("id") if isinstance(row, dict) else None
+                if not _valid_resource_id(spa_id) or str(spa_id) in ids:
+                    raise APIError("Invalid or duplicated spa identifier")
+                ids[str(spa_id)] = spa_id
+            pages = result.get("totalPages", 1)
+            if type(pages) is not int or pages < 0:
+                raise APIError("Invalid spa page count")
+            if page + 1 >= pages:
+                if result.get("last") is False or (total is not None and len(ids) != total):
+                    raise APIError("Incomplete spa inventory")
+                break
+            if not rows or result.get("last") is True:
+                raise APIError("Inconsistent spa pagination")
+            page += 1
+        return await asyncio.gather(*(self.get_spa(key) for key in ids.values()))
 
     async def get_spa(self, spa_id: str):
-        return Spa(self._api, self, **await self._api.request("GET", f"spas/{spa_id}"))
+        data = await self._api.request("GET", f"spas/{spa_id}")
+        if (
+            not isinstance(data, dict)
+            or not _valid_resource_id(data.get("id"))
+            or str(data["id"]) != str(spa_id)
+            or not all(isinstance(data.get(key), str) and data[key].strip() for key in ("brand", "model"))
+        ):
+            raise APIError("Incomplete or mismatched spa details")
+        return Spa(self._api, self, **data)
 
     def __str__(self):
         return f"<Account {self.email}>"
@@ -276,32 +350,40 @@ class Spa:
 
     async def get_status(self) -> "SpaState":
         """Query the status of the spa."""
-        return SpaState(self, **await self.request("GET", "status"))
+        status = await self.request("GET", "status")
+        if not isinstance(status, dict):
+            raise APIError("Invalid spa status response")
+        return SpaState(self, **status)
+
+    async def _get_list(self, resource, field):
+        """Distinguish a missing endpoint payload from an empty collection."""
+        payload = await self.request("GET", resource)
+        if not isinstance(payload, dict) or not isinstance(payload.get(field), list):
+            raise APIError(f"Invalid {resource} response")
+        return payload[field]
 
     async def get_pumps(self) -> List["SpaPump"]:
-        return [
-            SpaPump(self, **pump_info)
-            for pump_info in (await self.request("GET", "pumps"))["pumps"]
-        ]
+        return _equipment(self, await self._get_list("pumps", "pumps"), "id", SpaPump)
 
     async def get_lights(self) -> List["SpaLight"]:
-        return [
-            SpaLight(self, **light_info)
-            for light_info in (await self.request("GET", "lights"))["lights"]
-        ]
+        return _equipment(self, await self._get_list("lights", "lights"), "zone", SpaLight)
 
     async def get_errors(self) -> List["SpaError"]:
-        return [
-            SpaError(self, **error_info)
-            for error_info in (await self.request("GET", "errors"))["content"]
-        ]
+        rows = await self._get_list("errors", "content")
+        errors = []
+        for row in rows:
+            try:
+                errors.append(SpaError(self, **row))
+            except (KeyError, TypeError, ValueError, OverflowError):
+                continue
+        if rows and not errors:
+            raise APIError("Malformed fault details")
+        return errors
 
     async def get_reminders(self) -> List["SpaReminder"]:
         # API returns both 'reminders' and 'filters', both seem to be identical
-        return [
-            SpaReminder(self, **reminder_info)
-            for reminder_info in (await self.request("GET", "reminders"))["reminders"]
-        ]
+        rows = await self._get_list("reminders", "reminders")
+        return _equipment(self, rows, "id", SpaReminder)
 
     async def get_status_full(self) -> "SpaStateFull":
         """Retrieves the state of lights and pumps in addition to what get_status does."""
@@ -389,7 +471,7 @@ class SpaState:
         self._prop("dipSwitches")
         self._prop("displayTemperatureFormat")
         self._prop("error")
-        self._prop("errorCode")
+        self._prop("errorCode", constructor=lambda v: v if type(v) is int and v >= 0 else None)
         self._prop(
             "fieldsLastUpdated",
             constructor=lambda d: {
@@ -398,7 +480,7 @@ class SpaState:
         )
         self._prop("flowSwitch")
         self._prop("heatMode", constructor=lambda x: Spa.HeatMode[x])
-        self._prop("heater")
+        self._prop("heater", constructor=lambda v: v if isinstance(v, str) else None)
         self._prop("highTemperatureLimit")
         self._prop("lastUpdated", constructor=stamp)
         self._prop("lights")  # seems to be None even when there are lights?
@@ -407,9 +489,9 @@ class SpaState:
             "locks",
             constructor=lambda x: {
                 k: SpaLock(self.spa, kind=k, state=v) for k, v in x.items()
-            },
+            } if isinstance(x, dict) else {},
         )
-        self._prop("online")
+        self._prop("online", constructor=lambda v: v if type(v) is bool else None)
         self._prop("ozone")
         self._prop(
             "primaryFiltration",
@@ -447,21 +529,15 @@ class SpaState:
 
         if instance_variable_name is None:
             instance_variable_name = underscore(json_key)
-        if json_key in self.properties:
-            if constructor is None:
-                setattr(self, instance_variable_name, self.properties[json_key])
-            else:
-                # if value is None, skip constructor
-                if self.properties[json_key] is None:
-                    setattr(self, instance_variable_name, None)
-                else:
-                    setattr(
-                        self,
-                        instance_variable_name,
-                        constructor(self.properties[json_key]),
-                    )
-        else:
-            setattr(self, instance_variable_name, None)
+        value = self.properties.get(json_key)
+        if value is not None and constructor is not None:
+            try:
+                value = constructor(value)
+            except (KeyError, TypeError, ValueError, OverflowError):
+                # Unknown enum values or malformed optional fields invalidate
+                # only the affected measurement, never the entire spa.
+                value = None
+        setattr(self, instance_variable_name, value)
 
     def __str__(self):
         return f"<{self.__class__.__name__}: {self.properties}>"
@@ -469,19 +545,12 @@ class SpaState:
 
 class SpaStateFull(SpaState):
     def __init__(self, spa: Spa, state: dict):
+        if not isinstance(state, dict):
+            raise APIError("Invalid fullStatus response")
         super().__init__(spa, **state)
-        self.lights = [
-            SpaLight(spa, **light_props)
-            for light_props in (self.properties.get("lights") or [])
-        ]
-        self.pumps = [
-            SpaPump(spa, **pump_props)
-            for pump_props in (self.properties.get("pumps") or [])
-        ]
-        self.sensors = [
-            SpaSensor(spa, **sensor_props)
-            for sensor_props in self.properties.get("sensors", [])
-        ]
+        self.lights = _equipment(spa, state.get("lights"), "zone", SpaLight)
+        self.pumps = _equipment(spa, state.get("pumps"), "id", SpaPump)
+        self.sensors = _equipment(spa, state.get("sensors"), "address", SpaSensor)
 
 
 class SpaWaterState(SpaState):
@@ -489,7 +558,7 @@ class SpaWaterState(SpaState):
         self.spa = spa
         self.properties = properties.copy()
 
-        self._prop("temperature")
+        self._prop("temperature", constructor=valid_temperature)
         self._prop("temperatureLastUpdated", constructor=stamp)
 
 
@@ -500,11 +569,11 @@ class SpaPrimaryFiltrationCycle(SpaState):
         self.spa = spa
         self.properties = properties.copy()
 
-        self._prop("cycle")
-        self._prop("duration")
-        self._prop("lastUpdated", constructor=dateutil.parser.isoparse)
+        self._prop("cycle", constructor=lambda v: v if _valid_resource_id(v) else None)
+        self._prop("duration", constructor=lambda v: v if type(v) is int and 1 <= v <= 24 else None)
+        self._prop("lastUpdated", constructor=stamp)
         self._prop("mode", constructor=lambda x: self.PrimaryFiltrationMode[x])
-        self._prop("startHour")
+        self._prop("startHour", constructor=lambda v: v if type(v) is int and 0 <= v <= 23 else None)
         self._prop("status", constructor=lambda x: self.CycleStatus[x])
 
     async def set(self, cycle=None, duration=None, mode=None, start_hour=None):
@@ -528,7 +597,7 @@ class SpaSecondaryFiltrationCycle(SpaState):
         self.spa = spa
         self.properties = properties.copy()
 
-        self._prop("lastUpdated", constructor=dateutil.parser.isoparse)
+        self._prop("lastUpdated", constructor=stamp)
         self._prop("mode", constructor=lambda x: self.SecondaryFiltrationMode[x])
         self._prop("status", constructor=lambda x: self.CycleStatus[x])
 
@@ -539,17 +608,23 @@ class SpaSecondaryFiltrationCycle(SpaState):
 
 class SpaPump:
     PumpState = Enum("PumpState", "OFF LOW HIGH")
-    PumpType = Enum("PumpType", "BLOWER CIRCULATION JET")
+    PumpType = Enum("PumpType", "BLOWER CIRCULATION JET UNKNOWN")
 
     def __init__(self, spa: Spa, **properties):
         self.spa = spa
         self.id = properties["id"]
-        self.speed = properties["speed"]
+        speed = properties.get("speed")
+        self.speed = speed if isinstance(speed, str) else None
         self.state = self.PumpState[properties["state"]]
-        self.type = self.PumpType[properties["type"]]
+        kind = properties.get("type")
+        self.type = self.PumpType.__members__.get(
+            kind if isinstance(kind, str) else None, self.PumpType.UNKNOWN
+        )
         self.properties = properties
 
     async def toggle(self):
+        if pump_kind(self) == "binary_sensor":
+            raise ValueError("Pump is read-only")
         # For toggle, we need to wait for the state to change from its current state
         current_state = self.state
         await self.spa.request("POST", f"pumps/{self.id}/toggle")
@@ -576,16 +651,22 @@ class SpaLight:
         self.spa = spa
         self.zone = properties["zone"]
 
-        color = properties["color"]
-        self.red = color["red"]
-        self.green = color["green"]
-        self.blue = color["blue"]
-        self.white = color["white"]
+        color = properties.get("color")
+        if not isinstance(color, dict):
+            color = {}
+        self.red = color.get("red")
+        self.green = color.get("green")
+        self.blue = color.get("blue")
+        self.white = color.get("white")
 
         self.intensity = properties["intensity"]
+        if type(self.intensity) not in (int, float) or not 0 <= self.intensity <= 100:
+            raise ValueError("Invalid light intensity")
         # Preserve the raw mode for diagnostics; never offer UNKNOWN as a command.
         self.raw_mode = properties.get("mode")
-        self.mode = self.LightMode.__members__.get(self.raw_mode, self.LightMode.UNKNOWN)
+        self.mode = self.LightMode.__members__.get(
+            self.raw_mode if isinstance(self.raw_mode, str) else None, self.LightMode.UNKNOWN
+        )
         self.properties = properties
 
     async def set_mode(self, mode: LightMode, intensity: int):
@@ -618,13 +699,11 @@ class SpaReminder:
         self.id = properties["id"]
         self.name = properties["name"]
         self.remaining_days = properties["remainingDuration"]
-        self.snoozed = properties["snoozed"]
-        self.state = properties["state"]
-        self.last_updated = None
-
-        last_updated_str = properties.get("lastUpdated")
-        if last_updated_str is not None:
-            self.last_updated = dateutil.parser.isoparse(last_updated_str)
+        if not isinstance(self.name, str) or not self.name.strip() or type(self.remaining_days) is not int:
+            raise ValueError("Invalid reminder data")
+        self.snoozed = properties.get("snoozed")
+        self.state = properties.get("state")
+        self.last_updated = stamp(properties.get("lastUpdated"))
 
     async def snooze(self, days: int):
         body = {"remainingDuration": days}
@@ -644,8 +723,10 @@ class SpaError:
         self.code = properties["code"]
         self.title = properties["title"]
         self.description = properties["description"]
-        self.created_at = dateutil.parser.isoparse(properties["createdAt"])
-        self.updated_at = dateutil.parser.isoparse(properties["updatedAt"])
+        self.created_at = stamp(properties["createdAt"])
+        self.updated_at = stamp(properties["updatedAt"])
+        if type(self.code) is not int or self.created_at is None or self.updated_at is None:
+            raise ValueError("Invalid fault details")
         self.active = properties["active"]
         self.error_type = properties["errorType"]
 
@@ -692,13 +773,16 @@ class SpaSensor:
         self.spa = spa
         self.address = properties["address"]
         self.name = properties["name"]
-        self.type = properties["type"]
-        self.subType = properties["subType"]
+        if not isinstance(self.name, str) or not self.name.strip():
+            raise ValueError("Invalid sensor name")
+        self.type = properties.get("type")
+        self.subType = properties.get("subType")
 
-        self.magnet = properties["magnet"]
-        self.pressure = properties["pressure"]
-        self.motion = properties["motion"]
-        self.fill_drain = properties["fill_drain"]
+        magnet = properties.get("magnet")
+        self.magnet = magnet if type(magnet) is bool else None
+        self.pressure = properties.get("pressure")
+        self.motion = properties.get("motion")
+        self.fill_drain = properties.get("fill_drain")
 
     def __str__(self):
         return f"<SpaSensor {self.name} ({self.type})"
