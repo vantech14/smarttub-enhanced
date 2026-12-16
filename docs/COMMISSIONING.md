@@ -10,6 +10,8 @@ Open **Settings → Devices & services → SmartTub Enhanced → Configure → L
 
 Turn all lights on the selected spa off using the official app. Verify this physically and confirm in the wizard. Two matching all-off API observations are required before test writes begin. Interior zones are tested first when identified, followed by other zones and exterior zones.
 
+The wizard checks every zone on the spa even when testing just one. A missing, duplicate or malformed zone prevents all-off verification and saving. Valid lights can still appear in Home Assistant. Wait for a complete spa update and reopen Configure if the zone list changed. If cleanup cannot be confirmed, check every light in the app and at the spa.
+
 The wizard asks whether each zone can change colour. Choose No for white-only lighting; this tests ON and, if needed, WHITE without cycling through colours or dynamic modes. Yes or Not sure follows the full mode discovery sequence.
 
 ## Stage 1 — Static colours and ON
@@ -34,6 +36,8 @@ The scan selects one representative verified steady mode (preferring RED or exte
 **PLEASE BE PATIENT.** The assessment may take several minutes or longer depending on the number of modes and API responsiveness. Leave the wizard open and do not operate the lights until review.
 
 The scan activates and verifies each mode, then probes 100%, 66%, 33%, 1% and 50%. Where changes are observed, additional intermediate levels and exact recall tests investigate ranges, discrete steps and repeatability. It uses a fresh same-mode baseline, settled repeated targeted readback and corroboration against full status. Unchanged requests may be observed for up to 20 seconds; errors or contradictory evidence remain uncertain.
+
+The scan treats whole percentages such as 66 and 66.0 as the same reading. Fractional percentages are never rounded to verify a brightness level.
 
 The resulting classifications are continuous (sampled), stepped, restricted, mode-only recommended, or unverified. Repeated unchanged brightness commands can justify mode-only control, but do not prove that the physical panel cannot dim. Confirmed intermediate or discrete steps are based on repeatable API evidence, not assumed generic brightness percentages.
 

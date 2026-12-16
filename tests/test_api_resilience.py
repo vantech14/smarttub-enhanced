@@ -17,6 +17,8 @@ from custom_components.smarttub_enhanced.api import (
     SpaStateFull,
     retry_delay,
 )
+from custom_components.smarttub_enhanced.command_manager import CommandManager
+from custom_components.smarttub_enhanced.config_flow import SmartTubLightOptionsFlow
 from custom_components.smarttub_enhanced.pump_model import pump_kind
 from custom_components.smarttub_enhanced.telemetry import ApiTelemetry
 
@@ -82,11 +84,125 @@ class Requests(IsolatedAsyncioTestCase):
             with self.assertRaises(APIError) as raised:
                 await self.api.request("GET", path)
             self.assertEqual(raised.exception.status, status)
+            self.assertEqual(raised.exception.request_rejected, status == 429)
             if status in (429, 503):
                 with self.assertRaises(APIError) as retry:
                     await self.api.request("GET", path)
                 self.assertGreater(retry.exception.retry_after, 0)
+                self.assertTrue(retry.exception.request_rejected)
         self.assertEqual(self.session.request.await_count, 4)
+
+    async def _pump_manager(self, speed, start):
+        spa = Spa(self.api, None, id="test", brand="Test", model="Spa")
+        manager = CommandManager(
+            spa, lambda: None, lambda coro, name: asyncio.create_task(coro),
+            debounce=0, confirmation=0.08,
+        )
+
+        def reading(state):
+            result = response(200)
+            result.json.return_value = {
+                "pumps": [{"id": 1, "type": "JET", "speed": speed, "state": state}]
+            }
+            return result
+
+        self.session.request.side_effect = [reading(start)]
+        pump, = await spa.get_pumps()
+        manager.observe_full("pumps", {1: pump}, manager.snapshot(), observed_at=datetime.now(UTC))
+        self.session.request.reset_mock()
+        return manager, reading
+
+    async def test_rejected_toggle_allows_only_a_fresh_explicit_request_after_cooldown(self):
+        with (
+            patch("custom_components.smarttub_enhanced.command_manager.POLL_SECONDS", 0.002),
+            patch("custom_components.smarttub_enhanced.api.api.monotonic") as clock,
+        ):
+            for status in (400, 401, 403, 429):
+                with self.subTest(status=status):
+                    clock.return_value = 100
+                    manager, reading = await self._pump_manager("ONE_SPEED", "HIGH")
+                    self.session.request.side_effect = [
+                        reading("HIGH"), response(status),
+                        reading("HIGH"), reading("HIGH"), response(202), reading("OFF"), reading("OFF"),
+                    ]
+                    manager.submit("pumps", 1, False)
+                    await manager._tasks["pumps"]
+                    self.assertEqual(manager.results["pumps:1"], "write_rejected")
+                    self.assertEqual(manager.unresolved_commands, [])
+                    self.assertFalse(SmartTubLightOptionsFlow._reload_blocked(MagicMock(commands={1: manager})))
+                    self.assertIsNone(manager.last_unconfirmed_at)
+                    self.assertTrue(manager.displayed("pumps", 1))
+                    self.assertIn(f"HTTP {status}", manager.history[-1]["error"])
+                    self.assertEqual(self.session.request.await_count, 2)
+                    if status == 429:
+                        clock.return_value = 159
+                        manager.submit("pumps", 1, False)
+                        await manager._tasks["pumps"]
+                        self.assertEqual(manager.results["pumps:1"], "preflight_failed")
+                        self.assertEqual(self.session.request.await_count, 2)
+                        clock.return_value = 160
+                    manager.submit("pumps", 1, False)
+                    await manager._tasks["pumps"]
+                    self.assertEqual(manager.results["pumps:1"], "confirmed")
+                    self.assertEqual(
+                        [call.args[0] for call in self.session.request.await_args_list],
+                        ["GET", "POST", "GET", "GET", "POST", "GET", "GET"],
+                    )
+
+    @patch("custom_components.smarttub_enhanced.command_manager.POLL_SECONDS", 0.002)
+    async def test_rejected_first_step_never_continues_on_inconsistent_readings(self):
+        manager, reading = await self._pump_manager("TWO_SPEED", "LOW")
+        self.session.request.side_effect = [
+            reading("LOW"), response(400), reading("LOW"), reading("HIGH"),
+        ]
+        manager.submit("pumps", 1, "OFF")
+        await manager._tasks["pumps"]
+        self.assertEqual(manager.results["pumps:1"], "write_rejected")
+        self.assertEqual(self.session.request.await_count, 2)
+        manager.submit("pumps", 1, "OFF")
+        await manager._tasks["pumps"]
+        self.assertEqual(manager.results["pumps:1"], "preflight_failed")
+        self.assertEqual(
+            [call.args[0] for call in self.session.request.await_args_list],
+            ["GET", "POST", "GET", "GET"],
+        )
+
+    @patch("custom_components.smarttub_enhanced.command_manager.POLL_SECONDS", 0.002)
+    async def test_second_toggle_rejection_keeps_confirmed_intermediate_speed(self):
+        manager, reading = await self._pump_manager("TWO_SPEED", "OFF")
+        self.session.request.side_effect = [
+            reading("OFF"), response(202), reading("LOW"), reading("LOW"), response(400),
+            reading("LOW"), reading("LOW"), response(202), reading("HIGH"), reading("HIGH"),
+        ]
+        manager.submit("pumps", 1, "HIGH")
+        await manager._tasks["pumps"]
+        self.assertEqual(manager.results["pumps:1"], "write_rejected")
+        self.assertEqual(manager.unresolved_commands, [])
+        self.assertEqual(manager.displayed("pumps", 1), "LOW")
+        self.assertEqual(self.session.request.await_count, 5)
+        manager.submit("pumps", 1, "HIGH")
+        await manager._tasks["pumps"]
+        self.assertEqual(manager.results["pumps:1"], "confirmed")
+        self.assertEqual(self.session.request.await_count, 10)
+
+    @patch("custom_components.smarttub_enhanced.command_manager.POLL_SECONDS", 0.002)
+    async def test_ambiguous_http_failure_still_blocks_further_toggles(self):
+        for status in (408, 500, 503):
+            with self.subTest(status=status):
+                manager, reading = await self._pump_manager("ONE_SPEED", "HIGH")
+                high = reading("HIGH")
+                failure = response(status)
+                self.session.request.side_effect = lambda method, *args, **kwargs: (
+                    failure if method == "POST" else high
+                )
+                for result in ("write_unconfirmed", "previous_unconfirmed"):
+                    manager.submit("pumps", 1, False)
+                    await manager._tasks["pumps"]
+                    self.assertEqual(manager.results["pumps:1"], result)
+                    self.assertEqual(manager.unresolved_commands, ["pumps:1"])
+                self.assertEqual(
+                    sum(call.args[0] == "POST" for call in self.session.request.await_args_list), 1
+                )
 
     async def test_invalid_sign_in_cannot_corrupt_existing_session(self):
         login = self.session.post.return_value = response(201)

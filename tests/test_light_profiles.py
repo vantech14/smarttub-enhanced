@@ -37,6 +37,31 @@ class LightProfiles(unittest.TestCase):
         self.assertIs(lp.profile_for(opts, "spa1", 1), lp.PROFILES["legacy"])
         self.assertIs(lp.profile_for(opts, "spa2", 2), lp.PROFILES["legacy"])
 
+    def test_recover_unreadable_account_without_enabling_undiscovered_equipment(self):
+        damaged = {lp.OPTION_PROFILES: None}
+        profiles = lp.profiles_for_commissioning(damaged, "spa1", [1])
+        profiles["spa1"]["1"] = "white_on_off"
+        restored = {lp.OPTION_PROFILES: profiles}
+        self.assertIs(lp.profile_for(restored, "spa1", 1), lp.PROFILES["white_on_off"])
+        self.assertIs(lp.profile_for(restored, "spa1", 2), lp.INVALID_PROFILE)
+        self.assertIs(lp.profile_for(restored, "spa2", 1), lp.INVALID_PROFILE)
+        self.assertIsNone(damaged[lp.OPTION_PROFILES])
+
+        # A later session can repair one more zone without lifting other restrictions.
+        second = lp.profiles_for_commissioning(restored, "spa2", [1, 2])
+        second["spa2"]["1"] = "j375_exterior"
+        options = {lp.OPTION_PROFILES: second}
+        self.assertIs(lp.profile_for(options, "spa2", 1), lp.PROFILES["j375_exterior"])
+        for spa, zone in (("spa1", 2), ("spa2", 2), ("spa2", 3), ("spa3", 1)):
+            self.assertFalse(lp.profile_for(options, spa, zone).modes)
+
+    def test_healthy_draft_preserves_legacy_defaults_and_does_not_mutate_saved_options(self):
+        stored = {lp.OPTION_PROFILES: {"spa1": {"1": "white_on_off"}}}
+        draft = lp.profiles_for_commissioning(stored, "spa1", [1])
+        draft["spa1"]["1"] = "j375_interior"
+        self.assertIs(lp.profile_for(stored, "spa1", 1), lp.PROFILES["white_on_off"])
+        self.assertIs(lp.profile_for({lp.OPTION_PROFILES: draft}, "spa1", 2), lp.PROFILES["legacy"])
+
     def test_malformed_profile_does_not_enable_legacy_modes(self):
         for profiles in (None, [], {"spa": None}, {"spa": []}):
             profile = lp.profile_for({lp.OPTION_PROFILES: profiles}, "spa", 1)

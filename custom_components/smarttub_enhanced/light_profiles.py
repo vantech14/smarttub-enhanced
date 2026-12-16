@@ -14,6 +14,9 @@ EFFECT_LABELS = {
     "HIGH_SPEED_COLOR_WHEEL": "Colour Loop", "COLOR_WHEEL": "Colour Wheel",
 }
 OPTION_PROFILES = "light_profiles"
+# The API rejects '*' as a spa or zone ID. Its presence marks a repaired map
+# whose missing entries must stay restricted until explicitly commissioned.
+_RESTRICT_MISSING = "*"
 COMMISSIONED_MODES = tuple(mode for mode in LEGACY_MODES if mode != "AUTO_TIMER_EXTERIOR")
 
 
@@ -165,14 +168,28 @@ INVALID_PROFILE = LightProfile("Recommission this zone", (), "", "on_off", effec
 def saved_profiles(options, spa_id):
     """Distinguish a new spa with no profiles from an unreadable profile map."""
     profiles = options.get(OPTION_PROFILES, {})
-    zones = profiles.get(str(spa_id), {}) if isinstance(profiles, dict) else None
+    if not isinstance(profiles, dict):
+        return None
+    zones = profiles.get(str(spa_id), None if _RESTRICT_MISSING in profiles else {})
     return zones if isinstance(zones, dict) else None
+
+
+def profiles_for_commissioning(options, spa_id, visible_zones):
+    """Copy the selected spa's map without repairing or mutating other spas."""
+    stored = options.get(OPTION_PROFILES, {})
+    profiles = dict(stored) if isinstance(stored, dict) else {_RESTRICT_MISSING: None}
+    zones = saved_profiles(options, spa_id)
+    if zones is None:
+        zones = {str(zone): {"modes": []} for zone in visible_zones}
+        zones[_RESTRICT_MISSING] = None
+    profiles[str(spa_id)] = dict(zones)
+    return profiles
 
 
 def profile_for(options, spa_id, zone):
     """Explicit per-spa/per-zone selection; never guess capability from zone ID."""
     zones = saved_profiles(options, spa_id)
-    if zones is None:
+    if zones is None or (_RESTRICT_MISSING in zones and str(zone) not in zones):
         return INVALID_PROFILE
     selected = zones.get(str(zone), "legacy")
     if isinstance(selected, dict):

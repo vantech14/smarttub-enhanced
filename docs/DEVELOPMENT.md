@@ -7,7 +7,7 @@ The following items are open on `development`. Keep this list up to date and rev
 | Item | What remains | How to verify |
 | --- | --- | --- |
 | M2 · Primary filtration | A partial change sends other fields from the last poll. Decide whether to fetch the latest settings first. Until then, refresh spa status after changing filtration in the app. | Change the start time outside HA, then change only the duration in HA. Verify the start time is preserved. Also test two quick edits in HA. |
-| M7 · Energy storage | Verify routine ledger saves before publishing a new cumulative total. Migration already checks its copies. | Simulate a failed disk write, then restore storage and restart HA. Check the total, missing dates and history search position. |
+| Pump readback | Verify cloud timestamp updates after a manual change. An initial or repeated request that conflicts with earlier evidence can stop if timestamps are missing or delayed. | With supervision, compare the panel, app, reported pump state and update times after a manual change. Check command diagnostics before any further operation. |
 | Two-speed pumps | The physical sequence is documented. The cloud sequence and reported capability still need supervised verification on real hardware. | Compare the reported state after each step with the panel. Stop on any discrepancy. See the [pump guide](PUMPS.md). |
 | Energy estimates | Confirm the conversion factor on other models and regional supplies, and check live Energy Dashboard behaviour. | Compare completed UTC days against the app and verify how delayed corrections appear in HA. |
 

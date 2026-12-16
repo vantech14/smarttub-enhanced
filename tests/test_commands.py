@@ -139,14 +139,131 @@ class Commands(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(self.spa.pump_on)
         self.assertEqual(self.manager.results["pumps:P1"], "already_confirmed")
 
-    async def test_panel_change_accepts_two_consistent_preflight_readings(self):
+    async def test_two_stale_reads_cannot_reverse_confirmed_on_or_off(self):
+        self.manager.confirmation = 0.03
+        for target in (True, False):
+            with self.subTest(target=target):
+                stale = self.spa.pump()
+                self.manager.submit("pumps", "P1", target)
+                await self.finish()
+                writes = len(self.spa.writes)
+                full = AsyncMock(return_value=SimpleNamespace(
+                    properties={"lastUpdated": datetime.now(UTC).isoformat()},
+                    pumps=[self.spa.pump()],
+                ))
+                reads = AsyncMock(side_effect=[[stale], [stale]])
+                with (
+                    patch.object(self.spa, "get_pumps", reads),
+                    patch.object(self.spa, "get_status_full", full),
+                ):
+                    self.manager.submit("pumps", "P1", target)
+                    await self.finish()
+                self.assertEqual(len(self.spa.writes), writes)
+                self.assertEqual(self.spa.pump_on, target)
+                self.assertEqual(self.manager.displayed("pumps", "P1"), target)
+                self.assertEqual(self.manager.results["pumps:P1"], "preflight_failed")
+                self.assertEqual(self.manager.unresolved_commands, [])
+                self.assertEqual(reads.await_count, 2)
+                full.assert_awaited_once()
+
+    async def test_repeated_off_requires_newer_matching_full_status_after_panel_start(self):
+        before = datetime.now(UTC)
+        self.spa.pump_on = True
+        self.manager.observe_full("pumps", {"P1": self.spa.pump()}, self.manager.snapshot())
+        self.manager.submit("pumps", "P1", False)
+        await self.finish()
+        self.spa.pump_on = True  # Manual panel change after confirmed Off
+        self.manager._guard_until["pumps"] = 0
+        self.manager.observe_full("pumps", {"P1": self.spa.pump()}, self.manager.snapshot())
+        current = {"lastUpdated": datetime.now(UTC).isoformat()}
+        changed = self.spa.pump()
+        changed.type.name = "CIRCULATION"
+        for properties, pumps in (
+            ({}, [self.spa.pump()]),
+            ({"lastUpdated": before.isoformat()}, [self.spa.pump()]),
+            ({"lastUpdated": (before + timedelta(days=1)).isoformat()}, [self.spa.pump()]),
+            ({**current, "fieldsLastUpdated": {"pumps": before.isoformat()}}, [self.spa.pump()]),
+            ({**current, "online": False}, [self.spa.pump()]),
+            (current, []),
+            (current, [changed]),
+        ):
+            with self.subTest(properties=properties, pumps=pumps):
+                self.spa.get_status_full = AsyncMock(
+                    return_value=SimpleNamespace(properties=properties, pumps=pumps)
+                )
+                self.manager.submit("pumps", "P1", False)
+                await self.finish()
+                self.assertEqual(self.manager.results["pumps:P1"], "preflight_failed")
+                self.assertEqual(len(self.spa.writes), 1)
+        self.spa.get_status_full = AsyncMock(side_effect=TimeoutError())
+        self.manager.submit("pumps", "P1", False)
+        await self.finish()
+        self.assertEqual(self.manager.results["pumps:P1"], "preflight_failed")
+        self.assertEqual(len(self.spa.writes), 1)
+
+        current["fieldsLastUpdated"] = {"pumps": current["lastUpdated"]}
+        self.spa.get_status_full = AsyncMock(
+            return_value=SimpleNamespace(properties=current, pumps=[self.spa.pump()])
+        )
+        self.manager.submit("pumps", "P1", False)
+        await self.finish()
+        self.assertEqual(self.manager.results["pumps:P1"], "confirmed")
+        self.assertFalse(self.spa.pump_on)
+        self.assertEqual(len(self.spa.writes), 2)
+
+    async def test_new_target_survives_superseded_pump_check(self):
+        self.manager.submit("pumps", "P1", False)
+        await self.finish()
+        self.spa.pump_on = True
+
+        async def supersede():
+            self.manager.submit("pumps", "P1", True)
+            raise TimeoutError
+
+        self.spa.get_status_full = supersede
+        self.manager.submit("pumps", "P1", False)
+        await self.finish()
+        self.assertEqual(self.manager.history[-2]["result"], "superseded")
+        self.assertEqual(self.manager.results["pumps:P1"], "already_confirmed")
+        self.assertTrue(self.manager.displayed("pumps", "P1"))
+        self.assertEqual(self.spa.writes, [])
+
+    async def test_first_off_requires_newer_evidence_when_targeted_reads_contradict_startup(self):
+        startup = datetime.now(UTC) - timedelta(seconds=10)
+        self.manager.observe_full(
+            "pumps", {"P1": self.spa.pump()}, self.manager.snapshot(), observed_at=startup
+        )
+        stale = self.spa.pump()
+        stale.state.name = "HIGH"
+        self.spa.get_pumps = AsyncMock(return_value=[stale])
+        for properties, pump in (
+            ({"lastUpdated": datetime.now(UTC).isoformat()}, self.spa.pump()),
+            ({"lastUpdated": startup.isoformat()}, stale),
+            ({}, stale),
+        ):
+            with self.subTest(properties=properties):
+                self.spa.get_status_full = AsyncMock(
+                    return_value=SimpleNamespace(properties=properties, pumps=[pump])
+                )
+                self.manager.submit("pumps", "P1", False)
+                await self.finish()
+                self.spa.get_status_full.assert_awaited_once()
+                self.assertEqual(self.manager.results["pumps:P1"], "preflight_failed")
+                self.assertFalse(self.manager.displayed("pumps", "P1"))
+                self.assertEqual(self.spa.writes, [])
+
+    async def test_panel_change_accepts_two_consistent_preflight_readings_and_new_status(self):
         # A manual start after the last poll must still allow an explicit OFF.
         self.spa.pump_on = True
+        self.spa.get_status_full = AsyncMock(return_value=SimpleNamespace(
+            properties={"lastUpdated": datetime.now(UTC).isoformat()}, pumps=[self.spa.pump()]
+        ))
         reads = AsyncMock(wraps=self.spa.get_pumps)
         with patch.object(self.spa, "get_pumps", reads):
             self.manager.submit("pumps", "P1", False)
             await self.finish()
         self.assertEqual(reads.await_count, 4)  # two preflight and two post-write
+        self.spa.get_status_full.assert_awaited_once()
         self.assertEqual(len(self.spa.writes), 1)
         self.assertFalse(self.spa.pump_on)
 
@@ -535,6 +652,56 @@ class SpeedTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(len(self.spa.writes), len(expected))
                 self.assertEqual(self.spa.reads, [start] + [speed for speed in expected for _ in range(2)])
                 self.assertEqual(self.manager.results["pumps:P1"], "confirmed")
+
+    async def test_first_two_speed_off_preserves_startup_evidence_across_shared_reads(self):
+        self.spa.get_pumps = AsyncMock(return_value=[self.spa.pump("HIGH")])
+        self.spa.get_status_full = AsyncMock(return_value=SimpleNamespace(
+            properties={"lastUpdated": datetime.now(UTC).isoformat()}, pumps=[self.spa.pump()]
+        ))
+        # A shared /pumps read for a different command also sees stale HIGH.
+        await self.manager._read("pumps")
+        self.manager.submit("pumps", "P1", "OFF")
+        await self.finish()
+        self.assertEqual(self.spa.get_pumps.await_count, 3)
+        self.spa.get_status_full.assert_awaited_once()
+        self.assertEqual(self.spa.writes, [])
+        self.assertEqual(self.spa.speed, "OFF")
+        self.assertEqual(self.manager.results["pumps:P1"], "preflight_failed")
+
+    async def test_repeated_speed_with_two_stale_reads_never_restarts_cycle(self):
+        for start, target in (("HIGH", "OFF"), ("OFF", "LOW"), ("LOW", "HIGH")):
+            with self.subTest(target=target):
+                self.setup_pump(start)
+                old = self.spa.pump()
+                snapshot = SimpleNamespace(
+                    properties={"lastUpdated": datetime.now(UTC).isoformat()}, pumps=[old]
+                )
+                self.spa.get_status_full = AsyncMock(return_value=snapshot)
+                self.manager.submit("pumps", "P1", target)
+                await self.finish()
+                self.spa.get_status_full.assert_not_awaited()
+                self.spa.get_pumps = AsyncMock(return_value=[old])
+                self.manager.submit("pumps", "P1", target)
+                await self.finish()
+                self.assertEqual(len(self.spa.writes), 1)
+                self.assertEqual(self.spa.speed, target)
+                self.assertEqual(self.manager.results["pumps:P1"], "preflight_failed")
+                self.spa.get_status_full.assert_awaited_once()
+
+    async def test_panel_change_corroborated_before_repeated_staged_off(self):
+        self.setup_pump("HIGH")
+        self.manager.submit("pumps", "P1", "OFF")
+        await self.finish()
+        self.spa.speed = "LOW"
+        self.spa.get_status_full = AsyncMock(return_value=SimpleNamespace(
+            properties={"lastUpdated": datetime.now(UTC).isoformat()}, pumps=[self.spa.pump()]
+        ))
+        self.manager.submit("pumps", "P1", "OFF")
+        await self.finish()
+        self.spa.get_status_full.assert_awaited_once()
+        self.assertEqual(self.spa.reads[-6:], ["LOW", "LOW", "HIGH", "HIGH", "OFF", "OFF"])
+        self.assertEqual(len(self.spa.writes), 3)
+        self.assertEqual(self.manager.results["pumps:P1"], "confirmed")
 
     async def test_unexpected_intermediate_stops(self):
         self.spa.unexpected = True

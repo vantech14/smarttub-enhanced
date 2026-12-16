@@ -220,7 +220,10 @@ class CommissioningSession:
         self._last_activity = monotonic()
 
     async def _read(self):
-        return await self.manager._read("lights")
+        fresh = await self.manager._read("lights")
+        if not fresh or set(fresh) != set(self.zones):
+            raise ValueError("Lighting zones changed during commissioning")
+        return fresh
 
     async def _write(self, zone, mode, level=None):
         body = {"mode": mode}
@@ -254,7 +257,7 @@ class CommissioningSession:
     async def send_mode(self, zone, mode):
         async with self._lock:
             self._check()
-            if not (self.started or self._off_verified):
+            if not self._off_verified:
                 return "Initial all-off verification required"
             # Set before first write, so abandoned or ambiguous writes get cleanup.
             self.started = True
@@ -293,7 +296,7 @@ class CommissioningSession:
             self._check()
             if mode not in STATIC_MODES + ("ON",) + DYNAMIC_MODES:
                 return None
-            if not (self.started or self._off_verified):
+            if not self._off_verified:
                 return None
             self.started = True
             try:
@@ -360,7 +363,7 @@ class CommissioningSession:
         """Verify a stable positive mode; prefer mode-only for dynamic effects."""
         async with self._lock:
             self._check()
-            if not (self.started or self._off_verified):
+            if not self._off_verified:
                 return None, None
             self.started = True
             # A same-mode readback cannot prove that a mode-only activation was applied.
@@ -369,7 +372,9 @@ class CommissioningSession:
                 before = (await self._read()).get(zone)
             except Exception:
                 return None, None
-            transition = before is not None and (before.mode.name != mode or before.intensity == 0)
+            if before is None:
+                return None, None
+            transition = before.mode.name != mode or before.intensity == 0
             methods = ("mode_only", "combined") if mode in DYNAMIC_MODES and transition else ("combined",)
             try:
                 for method in methods:
@@ -409,12 +414,15 @@ class CommissioningSession:
                   "outcome": "uncertain", "reason": None}
         async with self._lock:
             self._check()
-            if not (self.started or self._off_verified):
+            if not self._off_verified:
                 return result
             self.started = True
             try:
                 before = (await self._read()).get(zone)
-                if before is None or before.mode.name != mode or not 1 <= before.intensity <= 100:
+                if (
+                    before is None or before.mode.name != mode
+                    or type(before.intensity) is not int or not 1 <= before.intensity <= 100
+                ):
                     result["reason"] = "No active same-mode baseline"
                     return result
                 baseline = before.intensity
@@ -447,6 +455,9 @@ class CommissioningSession:
                 # Confirm the independent fullStatus view before classifying.
                 async with asyncio.timeout(WRITE_TIMEOUT):
                     full = await self.manager.spa.get_status_full()
+                if not full.lights_complete or {x.zone for x in full.lights} != set(self.zones):
+                    result["reason"] = "Incomplete or changed light inventory"
+                    return result
                 item = next((x for x in full.lights if x.zone == zone), None)
                 if item is None or item.mode.name != mode or item.intensity != previous:
                     result["reason"] = "Endpoints disagree"
@@ -553,6 +564,7 @@ class CommissioningSession:
     async def reset_all(self):
         async with self._lock:
             self._check()
+            self._off_verified = False
             try:
                 return await self._off()
             finally:

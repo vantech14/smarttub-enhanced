@@ -200,12 +200,12 @@ class Session(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(progress[-1], 1.0)
 
     async def test_probe_ignored_requires_both_endpoints(self):
-        self.session.started = True
+        self.assertTrue(await self.session.verify_off())
         self.manager.level, self.manager.mode = 60, "HIGH_SPEED_WHEEL"
         async def ignored(*args, **kwargs):
             pass
         async def full():
-            return SimpleNamespace(lights=[SimpleNamespace(zone=1, intensity=60,
+            return SimpleNamespace(lights_complete=True, lights=[SimpleNamespace(zone=1, intensity=60,
                                     mode=SimpleNamespace(name="HIGH_SPEED_WHEEL"))])
         self.manager.request = ignored
         self.manager.get_status_full = full
@@ -217,7 +217,7 @@ class Session(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(record["outcome"], "unchanged")
             self.assertEqual(record["actual"], 60)
             async def conflicting():
-                return SimpleNamespace(lights=[SimpleNamespace(zone=1, intensity=33,
+                return SimpleNamespace(lights_complete=True, lights=[SimpleNamespace(zone=1, intensity=33,
                                         mode=SimpleNamespace(name="HIGH_SPEED_WHEEL"))])
             self.manager.get_status_full = conflicting
             record = await self.session._probe_evidence(1, "HIGH_SPEED_WHEEL", 33)
@@ -248,6 +248,94 @@ class Session(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(samples["99"], 99)
         self.assertIsNone(samples["33"])
         self.assertEqual(cm.build_profile({"RED": "verified"}, samples, True)["dimming"], "on_off")
+
+
+class CommissioningReadback(unittest.IsolatedAsyncioTestCase):
+    """Exercise both cloud parsers and the commissioning gate together."""
+
+    async def asyncSetUp(self):
+        from custom_components.smarttub_enhanced.api import Spa
+        from custom_components.smarttub_enhanced.command_manager import CommandManager
+
+        self.spa = Spa(None, None, id="test", brand="Test", model="Spa")
+        self.light = {"zone": 1, "mode": "OFF", "intensity": 0.0}
+        self.rows = [self.light]
+        self.writes = []
+
+        async def request(method, path, body=None):
+            if method == "PATCH":
+                self.writes.append(body)
+                self.light.update(mode=body["mode"], intensity=float(body["intensity"]))
+            return {"lights": list(self.rows)}
+
+        self.spa.request = request
+        self.manager = CommandManager(
+            self.spa, lambda: None, lambda coro, name: asyncio.create_task(coro, name=name)
+        )
+        self.session = cm.CommissioningSession(self.manager, [1])
+        self.assertTrue(self.session.acquire())
+        self.addAsyncCleanup(self.session.close, cleanup=False)
+        sleep = asyncio.sleep
+
+        async def brief(_):
+            await sleep(0.002)
+
+        self.enterContext(patch.object(cm.asyncio, "sleep", brief))
+        self.enterContext(patch.object(cm, "SETTLE_SECONDS", 0))
+        self.enterContext(patch.object(cm, "READBACK_SECONDS", 0.1))
+        self.enterContext(patch.object(cm, "DIMMING_READBACK_SECONDS", 0.1))
+
+    async def test_filtered_rows_cannot_hide_active_zones(self):
+        for extra in (
+            [{"zone": 2, "mode": "ON"}],
+            [{"zone": 2, "intensity": 0}, {"zone": "2", "intensity": 100}],
+            [{"zone": "../bad", "intensity": 50}],
+            [None],
+        ):
+            with self.subTest(extra=extra):
+                self.rows = [self.light, *extra]
+                full = await self.spa.get_status_full()
+                self.assertFalse(full.lights_complete)
+                self.assertEqual([light.zone for light in full.lights], [1])
+                self.assertEqual([light.zone for light in await self.spa.get_lights()], [1])
+                self.assertFalse(await self.session.verify_off())
+                self.assertIsNotNone(await self.session.send_mode(1, "RED"))
+                self.assertEqual(self.writes, [])
+
+    async def test_ambiguous_second_read_blocks_save_and_cleanup_confirmation(self):
+        self.assertTrue(await self.session.verify_off())
+        self.assertIsNone(await self.session.send_mode(1, "RED"))
+        self.light.update(mode="OFF", intensity=0)
+        complete = {"lights": [self.light]}
+        incomplete = {"lights": [self.light, {"zone": 2}]}
+        with patch.object(self.spa, "request", AsyncMock(side_effect=[complete, incomplete])):
+            self.assertFalse(await self.session.verify_off())
+        self.assertIsNotNone(await self.session.send_mode(1, "BLUE"))
+        self.rows = incomplete["lights"]
+        with self.assertLogs(cm.__name__, level="WARNING"):
+            self.assertFalse(await self.session.close(cleanup=True))
+        self.assertEqual([body["mode"] for body in self.writes], ["OFF", "RED", "OFF"])
+
+    async def test_changed_zone_set_stops_brightness_activation(self):
+        self.assertTrue(await self.session.verify_off())
+        self.rows.append({"zone": 2, "mode": "OFF", "intensity": 0})
+        result = await self.session.assess_all(1, ["RED"], lambda value: None)
+        self.assertFalse(result["RED"]["activation_verified"])
+        self.assertEqual(self.writes, [])
+
+    async def test_whole_decimal_readbacks_verify_dimming_without_rounding_fractions(self):
+        self.assertTrue(await self.session.verify_off())
+        result = await self.session.assess_all(1, ["RED"], lambda value: None)
+        self.assertEqual(result["RED"]["dimming"], "continuous")
+        self.assertIs(type(result["RED"]["samples"]["66"]), int)
+        self.assertEqual(result["RED"]["samples"]["66"], 66)
+        self.light["intensity"] = 66.5
+        self.assertEqual((await self.spa.get_lights())[0].intensity, 66.5)
+        self.assertEqual((await self.spa.get_status_full()).lights[0].intensity, 66.5)
+        writes = len(self.writes)
+        result = await self.session._probe_evidence(1, "RED", 33)
+        self.assertEqual(result["outcome"], "uncertain")
+        self.assertEqual(len(self.writes), writes)
 
 
 class LightingOptions(unittest.IsolatedAsyncioTestCase):

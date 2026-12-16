@@ -1,19 +1,19 @@
 """Independent optional energy coordinator; errors never affect normal controls."""
 import asyncio
 from datetime import datetime, timedelta, timezone
-import hashlib
 import logging
 from time import monotonic
 
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
+from .const import DOMAIN
 from .energy import (
     DAY, ENERGY_CONVERSION_FACTOR, ENERGY_POLL_INTERVAL_MINUTES,
     EnergyLedger, energy_periods, parse_buckets, previous_month,
 )
+from .history_storage import async_save_history, history_key, read_history
 from .telemetry import error_label
-from .const import DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
 TIMEOUT = 15
@@ -21,8 +21,7 @@ MONTHLY_SECONDS = 6 * 3600
 
 
 def storage_key(entry, spa, kind):
-    spa_key = hashlib.sha256(str(spa.id).encode()).hexdigest()[:24]
-    return f"{DOMAIN}.{entry.entry_id}.{spa_key}.{kind}"
+    return history_key(DOMAIN, entry.entry_id, spa.id, kind)
 
 
 class EnergyMonitor:
@@ -31,6 +30,7 @@ class EnergyMonitor:
         self.factor = ENERGY_CONVERSION_FACTOR
         self.store = Store(hass, 1, storage_key(entry, spa, "energy"), atomic_writes=True)
         self.ledger = None
+        self._pending_ledger: EnergyLedger | None = None
         self.monthly = {}
         self.monthly_key = None
         self.monthly_at = None
@@ -47,16 +47,28 @@ class EnergyMonitor:
             buckets = await self.spa.get_energy_usage(interval, start, end)
         return parse_buckets(buckets, start, end, self.factor, monthly)
 
+    async def _save_ledger(self, ledger: EnergyLedger) -> None:
+        """Keep the proposed records and search position until both are on disk."""
+        self._pending_ledger = ledger
+        await async_save_history(self.store, ledger.export())
+        self.ledger = ledger
+        self._pending_ledger = None
+
     async def update(self):
         now = datetime.now(timezone.utc)
         today = now.date()
         try:
-            if self.ledger is None:
-                raw = await self.store.async_load()
+            if self._pending_ledger is not None:
+                # Retry even if the cloud no longer returns the missing records.
+                await self._save_ledger(self._pending_ledger)
+            elif self.ledger is None:
+                # Store.async_load can rename damaged history and report it as absent.
+                raw = await self.store.hass.async_add_executor_job(read_history, self.store)
                 ledger = EnergyLedger.restore(raw, today, self.factor)
                 if raw is None:
-                    await self.store.async_save(ledger.export())
-                self.ledger = ledger
+                    await self._save_ledger(ledger)
+                else:
+                    self.ledger = ledger
             # Make a copy until the persistent save has completed. A cancelled
             # refresh cannot publish an uncommitted cumulative total.
             ledger = EnergyLedger(
@@ -72,8 +84,7 @@ class EnergyMonitor:
                 except Exception as err:
                     _LOGGER.debug("Older SmartTub energy gap unavailable: %s", error_label(err))
             if ledger.daily != self.ledger.daily or ledger.next_gap != self.ledger.next_gap:
-                await self.store.async_save(ledger.export())
-            self.ledger = ledger
+                await self._save_ledger(ledger)
             self.daily, self.daily_at = daily, datetime.now(timezone.utc)
         except Exception as err:
             raise UpdateFailed(f"SmartTub energy unavailable: {error_label(err)}") from err

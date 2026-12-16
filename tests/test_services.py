@@ -5,6 +5,7 @@ from tempfile import TemporaryDirectory
 from unittest import IsolatedAsyncioTestCase
 from unittest.mock import AsyncMock, Mock, patch
 
+from aiohttp import ClientConnectionError
 import probatio
 import yaml
 
@@ -15,7 +16,7 @@ from homeassistant.helpers.entity_platform import DATA_DOMAIN_PLATFORM_ENTITIES
 from homeassistant.helpers.selector import TargetSelector
 
 from custom_components import smarttub_enhanced as integration
-from custom_components.smarttub_enhanced.api import Spa, SpaReminder, SpaStateFull
+from custom_components.smarttub_enhanced.api import APIError, LoginFailed, Spa, SpaReminder, SpaStateFull
 from custom_components.smarttub_enhanced.binary_sensor import SmartTubError, SmartTubReminder
 from custom_components.smarttub_enhanced.const import DOMAIN, SmartTubService
 from custom_components.smarttub_enhanced.sensor import (
@@ -152,6 +153,34 @@ class ServiceTests(IsolatedAsyncioTestCase):
                 await self.call(action, entity, **fields)
             self.assertEqual(raised.exception.translation_key, "action_timeout")
             self.spa.request.assert_awaited_once()
+
+    async def test_cloud_errors_are_translated_without_request_details_or_retries(self):
+        private = "https://example.invalid/spas/private-id?token=private-token"
+        for action, entity, fields in (
+            ("reset_reminder", "binary_sensor.reminder", {"days": 30}),
+            ("snooze_reminder", "binary_sensor.reminder", {"days": 10}),
+            ("set_primary_filtration", "sensor.primary", {"duration": 5}),
+            ("set_secondary_filtration", "sensor.secondary", {"mode": "away"}),
+        ):
+            for error, key in (
+                (LoginFailed(private, status=401), "action_auth_failed"),
+                (APIError(private, status=429), "action_rate_limited"),
+                (APIError(private, status=500), "action_failed"),
+                (ClientConnectionError(private), "action_connection_error"),
+                (TimeoutError(private), "action_timeout"),
+            ):
+                with self.subTest(action=action, key=key):
+                    self.spa.request.reset_mock()
+                    self.spa.request.side_effect = error
+                    with self.assertRaises(HomeAssistantError) as raised:
+                        await self.call(action, entity, **fields)
+                    exc = raised.exception
+                    self.assertEqual(exc.translation_domain, DOMAIN)
+                    self.assertEqual(exc.translation_key, key)
+                    self.assertTrue(exc.__suppress_context__)
+                    self.assertNotIn("private", str(exc))
+                    self.spa.request.assert_awaited_once()
+        self.coordinator.async_request_refresh.assert_not_awaited()
 
     async def test_whole_reminder_templates_still_send_integers(self):
         for value in ("30", 30.0, 365):

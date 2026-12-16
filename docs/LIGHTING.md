@@ -10,6 +10,8 @@ Commissioning creates zone-specific profiles instead of assuming a model has a f
 
 If a saved zone profile is unreadable, you can still turn that zone off and recommission it. Missing dimming evidence limits brightness control. Other zones keep their valid profiles. The wizard writes replacement settings only when you save.
 
+If a whole spa's saved profiles are unreadable, repairing one zone keeps every other affected zone restricted until you recommission it. This includes zones that were offline during the repair. Saving a profile for one spa leaves other spas' profiles untouched.
+
 Verified colours and effects appear in the native effect selector. White-only profiles have no effects selector. This integration does not provide arbitrary RGB or colour-temperature sliders.
 
 | Profile | Brightness handling |

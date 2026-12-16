@@ -95,6 +95,11 @@ class SmartTubController:
                 "SmartTub is unavailable", retry_after=getattr(err, "retry_after", None)
             ) from err
 
+        if not self.spas:
+            # With no coordinators there would be no further discovery until reload.
+            raise ConfigEntryNotReady(
+                translation_domain=DOMAIN, translation_key="no_spas", retry_after=SCAN_INTERVAL
+            )
         await async_import_history(self._hass, entry, self.spas, self._account.id)
         self.communication = {spa.id: SpaCommunication() for spa in self.spas}
 

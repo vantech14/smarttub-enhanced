@@ -4,6 +4,7 @@ import asyncio
 import json
 from datetime import UTC, datetime, timedelta
 from functools import partial
+from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import MappingProxyType, SimpleNamespace
 from unittest import IsolatedAsyncioTestCase
@@ -12,6 +13,9 @@ from unittest.mock import AsyncMock, Mock, patch
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady, HomeAssistantError
+from homeassistant.helpers import storage
+from homeassistant.helpers.update_coordinator import UpdateFailed
+from homeassistant.util.file import WriteError
 
 from custom_components import smarttub_enhanced as integration
 from custom_components.smarttub_enhanced import (
@@ -172,6 +176,116 @@ class Coordinators(IsolatedAsyncioTestCase):
         self.assertNotIn(start.isoformat(), restarted.ledger.daily)
         self.assertIsNone(values["energy_last_14_days"])
 
+    async def test_damaged_energy_history_is_preserved_until_repaired(self):
+        self.hass.async_add_executor_job = AsyncMock(side_effect=lambda fn, *args: fn(*args))
+        yesterday = datetime.now(UTC).date() - timedelta(days=1)
+        monitor = EnergyMonitor(self.hass, self.entry, self.a)
+        saved = EnergyLedger(yesterday, monitor.factor, {yesterday.isoformat(): 55.0})
+        await monitor.store.async_save(saved.export())
+        path = Path(monitor.store.path)
+        original = path.read_bytes()
+        envelope = json.loads(original)
+        monitor.query = AsyncMock(return_value={})
+        for invalid in (
+            b"{", b"{}", json.dumps({**envelope, "data": None}).encode(),
+            json.dumps({**envelope, "key": "other.spa"}).encode(),
+            json.dumps({**envelope, "version": 2}).encode(),
+        ):
+            with self.subTest(invalid=invalid):
+                path.write_bytes(invalid)
+                for _ in range(2):
+                    with self.assertRaises(UpdateFailed):
+                        await monitor.update()
+                    self.assertIsNone(monitor.ledger)
+                    monitor.query.assert_not_awaited()
+                    self.assertEqual(path.read_bytes(), invalid)
+        path.write_bytes(original)
+        self.assertEqual((await monitor.update())["energy_cumulative"], 55.0)
+
+    async def test_failed_energy_write_retries_before_publishing_total_and_gap(self):
+        self.hass.async_add_executor_job = AsyncMock(side_effect=lambda fn, *args: fn(*args))
+        today = datetime.now(UTC).date()
+        start = today - timedelta(days=70)
+        yesterday = (today - timedelta(days=1)).isoformat()
+        monitor = EnergyMonitor(self.hass, self.entry, self.a)
+        saved = EnergyLedger(start, monitor.factor, {yesterday: 1.5})
+        await monitor.store.async_save(saved.export())
+        monitor.query = AsyncMock(side_effect=[
+            {yesterday: 1.5}, {start.isoformat(): 2.0},
+            {yesterday: 1.5}, {}, {},
+        ])
+        with (
+            patch.object(storage, "write_utf8_file_atomic", side_effect=WriteError("disk full")),
+            self.assertLogs(storage.__name__, level="ERROR"),
+            self.assertRaises(UpdateFailed),
+        ):
+            await monitor.update()
+        self.assertEqual(monitor.ledger.export(), saved.export())
+        self.assertEqual(monitor.values(today)["energy_cumulative"], 1.5)
+        self.assertIsNone(monitor.daily_at)
+        self.assertEqual(await monitor.store.async_load(), saved.export())
+
+        # No further API data is available for the first gap. Keep the missed save.
+        values = await monitor.update()
+        self.assertEqual(values["energy_cumulative"], 3.5)
+        self.assertEqual(monitor.query.await_args_list[3].args[0], start + timedelta(days=31))
+        restarted = EnergyMonitor(self.hass, self.entry, self.a)
+        self.assertEqual(await restarted.store.async_load(), monitor.ledger.export())
+        restarted.query = AsyncMock(return_value={})
+        self.assertEqual((await restarted.update())["energy_cumulative"], 3.5)
+        self.assertEqual(restarted.ledger.missing(today), 68)
+
+    async def test_first_energy_save_must_succeed_and_unchanged_polls_skip_writes(self):
+        self.hass.async_add_executor_job = AsyncMock(side_effect=lambda fn, *args: fn(*args))
+        monitor = EnergyMonitor(self.hass, self.entry, self.a)
+        monitor.query = AsyncMock(return_value={})
+        with (
+            patch.object(storage, "write_utf8_file_atomic", side_effect=WriteError("disk full")),
+            self.assertLogs(storage.__name__, level="ERROR"),
+            self.assertRaises(UpdateFailed),
+        ):
+            await monitor.update()
+        self.assertIsNone(monitor.ledger)
+        monitor.query.assert_not_awaited()
+        with patch.object(storage, "write_utf8_file_atomic", wraps=storage.write_utf8_file_atomic) as write:
+            await monitor.update()
+            await monitor.update()
+            self.assertEqual(write.call_count, 1)
+        self.assertEqual(await monitor.store.async_load(), monitor.ledger.export())
+
+    async def test_restart_during_storage_failure_recovers_from_last_verified_total(self):
+        self.hass.async_add_executor_job = AsyncMock(side_effect=lambda fn, *args: fn(*args))
+        yesterday = datetime.now(UTC).date() - timedelta(days=1)
+        monitor = EnergyMonitor(self.hass, self.entry, self.a)
+        saved = EnergyLedger(yesterday, monitor.factor, {yesterday.isoformat(): 1.5})
+        await monitor.store.async_save(saved.export())
+        correction = {yesterday.isoformat(): 3.5}
+        monitor.query = AsyncMock(return_value=correction)
+        with (
+            patch.object(storage, "write_utf8_file_atomic", side_effect=WriteError("disk full")),
+            self.assertLogs(storage.__name__, level="ERROR"),
+            self.assertRaises(UpdateFailed),
+        ):
+            await monitor.update()
+        restarted = EnergyMonitor(self.hass, self.entry, self.a)
+        restarted.query = AsyncMock(side_effect=[{}, {}, correction])
+        self.assertEqual((await restarted.update())["energy_cumulative"], 1.5)
+        self.assertEqual((await restarted.update())["energy_cumulative"], 3.5)
+        self.assertEqual((await restarted.store.async_load())["daily"], correction)
+
+    async def test_empty_inventory_retries_setup_and_recovers(self):
+        self.controller.login.return_value.get_spas.side_effect = [[], [self.a, self.b]]
+        with self.assertRaises(ConfigEntryNotReady) as failure:
+            await self.controller.async_setup_entry(self.entry)
+        self.assertEqual(failure.exception.translation_key, "no_spas")
+        self.assertEqual(failure.exception.retry_after, 60)
+        self.controller.async_register_devices.assert_not_called()
+        self.assertFalse(self.controller.coordinators)
+        self.assertFalse(self.entry._background_tasks)
+        await self.setup_spas()
+        self.assertTrue(self.entity("pump-1").available)
+        self.controller.async_register_devices.assert_called_once()
+
     async def test_stalled_inventory_retries_setup_before_registering_devices(self):
         self.controller.login.return_value.get_spas.side_effect = asyncio.Event().wait
         with patch.object(controller, "POLLING_TIMEOUT", 0.01), self.assertRaises(ConfigEntryNotReady):
@@ -301,6 +415,55 @@ class Coordinators(IsolatedAsyncioTestCase):
         self.assertEqual(flow._profiles[self.b.id], {"1": "j375_exterior"})
         self.assertIsNone(stored[self.a.id])
         self.a.request.assert_not_awaited()
+
+    async def test_incomplete_discovery_blocks_commissioning_but_keeps_valid_lights(self):
+        self.hass.config_entries = Mock()
+        self.hass.config_entries.async_get_known_entry.return_value = self.entry
+        self.a.get_status_full.return_value = SpaStateFull(self.a, {"lights": [
+            {"zone": 1, "mode": "OFF", "intensity": 0}, {"zone": 2, "mode": "ON"}
+        ]})
+        await self.setup_spas()
+        self.assertTrue(self.entity("light-1").available)
+        flow = SmartTubLightOptionsFlow()
+        flow.hass = self.hass
+        flow.handler = self.entry.entry_id
+        await flow.async_step_lighting()
+        result = await flow.async_step_select_zones({"selection": "0"})
+        self.assertEqual(result["reason"], "incomplete_light_inventory")
+        self.assertIsNone(self.controller.commands[self.a.id].commissioning)
+        self.a.request.assert_not_awaited()
+
+    async def test_repair_one_light_preserves_restrictions_on_missing_zones_and_other_spas(self):
+        from custom_components.smarttub_enhanced.light_profiles import profile_for
+
+        self.hass.config_entries = Mock()
+        self.hass.config_entries.async_get_known_entry.return_value = self.entry
+        self.profiles.update({self.a.id: None, self.b.id: []})
+        self.b.get_status_full.return_value = SpaStateFull(self.b, {})
+        await self.setup_spas()
+        flow = SmartTubLightOptionsFlow()
+        flow.hass = self.hass
+        flow.handler = self.entry.entry_id
+        await flow.async_step_lighting()
+        await flow.async_step_select_zones({"selection": "1"})
+        self.addAsyncCleanup(flow._session.close, cleanup=False)
+        flow._zone = flow._selected[0]
+        flow._outcomes = {"RED": "verified"}
+        flow._colour_changing = True
+        flow._assessments = {}
+        flow._physical_review = True
+        flow._session.reset_all = AsyncMock(return_value=True)
+        flow._session.verify_off = AsyncMock(return_value=True)
+        await flow._finish_zone()
+        result = await flow.async_step_boundary({"answer": "yes"})
+        self.assertEqual(result["type"], "create_entry")
+        saved = json.loads(json.dumps(result["data"]))
+        self.assertEqual(profile_for(saved, self.a.id, 1).modes, ("RED",))
+        self.assertFalse(profile_for(saved, self.a.id, 2).modes)
+        self.assertFalse(profile_for(saved, self.b.id, 1).modes)
+        self.assertEqual(saved["light_profiles"][self.b.id], [])
+        self.assertEqual(self.profiles, {self.a.id: None, self.b.id: []})
+        self.assertTrue(profile_for(saved, "new-spa", 1).modes)
 
     async def test_inventory_arrival_disappearance_and_recovery(self):
         status = self.a.get_status_full.return_value

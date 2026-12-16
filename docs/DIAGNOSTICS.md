@@ -43,10 +43,13 @@ Downloads omit account configuration and include only selected status fields. Re
 | Symptom | What to check |
 | --- | --- |
 | Mode rejected during commissioning | Observe actual output, answer No or Unsure if appropriate, or repeat. Do not treat HTTP acceptance or rejection alone as physical proof. |
+| Pump reports `write_rejected` | Check the current speed and allow any rate limit to expire. A new request checks the pump again before sending a toggle. |
+| Reminder or filtration action failed | Follow the Home Assistant message for sign-in or rate limits. After a timeout, connection loss or server error, check the setting in the app before repeating the action. |
 | Command remains unresolved | Check physical equipment and official app; do not blindly retry a toggle. |
 | Wi-Fi sensor unknown | Wi-Fi response remains provisional. Unknown is not proof that Wi-Fi is disconnected. |
 | Temperature/rate unknown | Allow valid timestamped heating/cooling observations to accumulate. |
-| Energy today unknown | The cloud may not provide current-day records. |
+| Energy refresh failed | Check the Home Assistant log and available storage. Pending saves retry on the next refresh. Preserve damaged history and restore a known good backup. |
+| No spas found during setup | Check the spa is linked to the account in the SmartTub app. Home Assistant retries discovery automatically. |
 | Uptime unknown | Enable diagnostics and refresh, or enable automatic hardware polling. |
 | Integration unavailable | Check SmartTub cloud access, HA logs and the last successful communication timestamp. |
 

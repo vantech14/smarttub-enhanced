@@ -13,9 +13,23 @@ SmartTub Enhanced uses the pump's reported type and speed capability, not a hard
 
 Discovery requires a unique pump ID and a recognised state (Off, Low or High). The integration skips ambiguous or unusable records and checks again on later polls. If a pump disappears or changes capability, its previous control becomes unavailable. A later valid report can restore the entity or expose it on the appropriate platform.
 
+## Checks before a toggle
+
+Both pump types use a toggle endpoint. Before sending a command, the integration reads the pump state. If it conflicts with the cached state or a repeated request would reverse the last confirmed target, it checks again.
+
+For example, the startup poll may show Off while two subsequent pump readings show the pump running. This could reflect a manual start or stale cloud data. Before sending an Off toggle, the integration checks `fullStatus` once. This protection applies to the first request after startup and to repeated requests.
+
+The snapshot must be newer than the conflicting poll or command confirmation and agree with the two pump readings on ID, type, speed capability and state. A separate pump update timestamp, when present, must also be newer. An offline report, missing status timestamp or conflicting response stops the command with `preflight_failed`. Check the panel and `last_readback_error` before trying again.
+
+This check adds no routine polling. After a reload, the first accepted poll establishes a new baseline. Cloud readings alone cannot prove physical operation.
+
+## Rejected commands
+
+If SmartTub explicitly rejects a toggle, the command stops with `write_rejected`. The integration keeps the last observed speed, including any confirmed intermediate speed. It never retries automatically. Check the panel and allow any rate limit to expire. A new request requires two consistent pump readings before another toggle can be sent. A timeout or server failure still requires confirmation of the outstanding step.
+
 ## Single-speed pumps
 
-The vendor endpoint toggles a pump. Before sending a toggle, the integration reads the pump state. If the reading conflicts with the cached state or a repeated request would reverse the last confirmed target, it checks again. A toggle requires consistent evidence that the pump needs to change. After a write, two consecutive readings must match the target. Cloud readings alone cannot prove physical operation.
+A single-speed switch sends at most one toggle per command. After a write, two consecutive readings must match the target.
 
 ## Two-speed pumps
 

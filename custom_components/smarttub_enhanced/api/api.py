@@ -101,7 +101,9 @@ class SmartTub:
         until, status = self._retry_until.get(resource, (0, None))
         remaining = until - monotonic()
         if remaining > 0:
-            raise APIError("SmartTub retry deferred", status=status, retry_after=ceil(remaining))
+            raise APIError(
+                "SmartTub retry deferred", status=status, retry_after=ceil(remaining), unsent=True
+            )
         self._retry_until.pop(resource, None)
 
     def _check_response(self, resource, response):
@@ -202,7 +204,7 @@ class SmartTub:
     async def _require_login(self):
         """Ensure we have a valid access token, re-authenticating if needed."""
         if not self._access_token:
-            raise APIError("Missing SmartTub session")
+            raise APIError("Missing SmartTub session", unsent=True)
         if self._token_expires_at and datetime.datetime.now() > self._token_expires_at:
             async with self._login_lock:
                 if datetime.datetime.now() <= self._token_expires_at:
@@ -406,8 +408,12 @@ class Spa:
     async def get_pumps(self) -> List["SpaPump"]:
         return _equipment(self, await self._get_list("pumps", "pumps"), "id", SpaPump)
 
-    async def get_lights(self) -> List["SpaLight"]:
-        return _equipment(self, await self._get_list("lights", "lights"), "zone", SpaLight)
+    async def get_lights(self, *, strict: bool = False) -> List["SpaLight"]:
+        rows = await self._get_list("lights", "lights")
+        lights = _equipment(self, rows, "zone", SpaLight)
+        if strict and len(lights) != len(rows):
+            raise APIError("Incomplete or ambiguous light inventory")
+        return lights
 
     async def get_errors(self) -> List["SpaError"]:
         rows = await self._get_list("errors", "content")
@@ -589,7 +595,9 @@ class SpaStateFull(SpaState):
         if not isinstance(state, dict):
             raise APIError("Invalid fullStatus response")
         super().__init__(spa, **state)
-        self.lights = _equipment(spa, state.get("lights"), "zone", SpaLight)
+        rows = state.get("lights")
+        self.lights = _equipment(spa, rows, "zone", SpaLight)
+        self.lights_complete = isinstance(rows, list) and len(self.lights) == len(rows)
         self.pumps = _equipment(spa, state.get("pumps"), "id", SpaPump)
         self.sensors = _equipment(spa, state.get("sensors"), "address", SpaSensor)
 
@@ -703,6 +711,9 @@ class SpaLight:
         self.intensity = properties["intensity"]
         if type(self.intensity) not in (int, float) or not 0 <= self.intensity <= 100:
             raise ValueError("Invalid light intensity")
+        # Treat equivalent JSON numbers equally without rounding fractional readings.
+        if isinstance(self.intensity, float) and self.intensity.is_integer():
+            self.intensity = int(self.intensity)
         # Preserve the raw mode for diagnostics; never offer UNKNOWN as a command.
         self.raw_mode = properties.get("mode")
         self.mode = self.LightMode.__members__.get(
@@ -832,10 +843,17 @@ class SpaSensor:
 class APIError(RuntimeError):
     """Expose only safe response metadata to coordinators and telemetry."""
 
-    def __init__(self, message="SmartTub request failed", *, status=None, retry_after=None):
+    authentication_failed = False
+
+    def __init__(self, message="SmartTub request failed", *, status=None, retry_after=None, unsent=False):
         super().__init__(message)
         self.status = status
         self.retry_after = retry_after
+        # Only explicit refusals or a locally prevented request are conclusive.
+        # Timeouts, server failures and unreadable success responses may follow a write.
+        self.request_rejected = (
+            unsent or self.authentication_failed or status in (400, 401, 403, 404, 405, 410, 422, 429)
+        )
 
 
 class LoginFailed(APIError):

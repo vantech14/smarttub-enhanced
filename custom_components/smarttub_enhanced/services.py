@@ -1,5 +1,6 @@
 """Entity actions for SmartTub Enhanced."""
 
+from aiohttp import ClientError
 import probatio
 
 from homeassistant.components.binary_sensor import DOMAIN as BINARY_SENSOR_DOMAIN
@@ -100,10 +101,20 @@ def async_setup_services(hass: HomeAssistant) -> None:
 
             try:
                 await service.batched_entity_service_call(hass, candidates, apply, call)
-            except TimeoutError as err:
-                raise HomeAssistantError(
-                    translation_domain=DOMAIN, translation_key="action_timeout"
-                ) from err
+            except (TimeoutError, ClientError, smarttub.APIError) as err:
+                status = getattr(err, "status", None)
+                if isinstance(err, TimeoutError):
+                    key = "action_timeout"
+                elif isinstance(err, smarttub.LoginFailed) or status in (401, 403):
+                    key = "action_auth_failed"
+                elif status == 429:
+                    key = "action_rate_limited"
+                elif isinstance(err, ClientError):
+                    key = "action_connection_error"
+                else:
+                    key = "action_failed"
+                # A transport error may include request URLs or private identifiers.
+                raise HomeAssistantError(translation_domain=DOMAIN, translation_key=key) from None
 
         async def apply(entities: list[Entity], call: ServiceCall) -> None:
             for entity in entities:

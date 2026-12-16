@@ -11,7 +11,9 @@ from time import monotonic
 from typing import Any
 
 from .const import DEFAULT_MAX_TEMP, DEFAULT_MIN_TEMP, WRITE_SECONDS
+from .freshness import Freshness
 from .pump_model import next_speed, pump_kind
+from .thermal_tracking import stamp
 
 _LOGGER = logging.getLogger(__name__)
 POLL_SECONDS = 1.0
@@ -21,7 +23,7 @@ DEBOUNCE_SECONDS = 3.0
 OPTION_DEBOUNCE = "command_debounce_seconds"
 OPTION_CONFIRM = "command_confirmation_seconds"
 UNCONFIRMED = ("write_unconfirmed", "confirmation_timeout", "unexpected_readback")
-FAILURES = ("preflight_failed", "previous_unconfirmed", *UNCONFIRMED)
+FAILURES = ("preflight_failed", "previous_unconfirmed", "write_rejected", *UNCONFIRMED)
 FULL_GUARD_SECONDS = 5.0
 KINDS = ("pumps", "lights", "config")
 CONFIG_TEMPERATURE = "setTemperature"
@@ -72,7 +74,10 @@ class CommandManager:
         self._temperature_failure = temperature_failure
         self.confirmed = {kind: {} for kind in KINDS}
         # Polls and reads for other pumps can overwrite the shared state cache.
-        self._last_pump_targets: dict[Any, bool | str] = {}
+        self._last_pump_targets: dict[Any, tuple[bool | str, datetime]] = {}
+        self._pump_baselines: dict[Any, tuple[bool | str, datetime]] = {}
+        self._recheck_pumps: set[Any] = set()
+        self._latest_pump_status_at: datetime | None = None
         self._revision = {kind: 0 for kind in KINDS}
         self._guard_until = {kind: 0.0 for kind in KINDS}
         self._queue = {kind: {} for kind in KINDS}
@@ -119,6 +124,16 @@ class CommandManager:
         """Replace the inventory only when a full snapshot is safe to accept."""
         if self._accept_full(kind, revision):
             self.confirmed[kind] = dict(values)
+            if kind == "pumps":
+                if observed_at is not None:
+                    self._latest_pump_status_at = observed_at
+                # Even the first command after startup can be contradicted by
+                # stale /pumps data. Keep this independent of targeted reads.
+                baseline_at = observed_at or datetime.now(UTC)
+                self._pump_baselines = {
+                    key: (self._state(kind, item), baseline_at)
+                    for key, item in self.confirmed[kind].items()
+                }
             self._reconcile_equipment(kind, observed_at)
         else:
             for step in self._uncertain[kind].values():
@@ -143,7 +158,7 @@ class CommandManager:
                 step.poll_match = actual
                 continue
             if kind == "pumps":
-                self._last_pump_targets[key] = step.target
+                self._remember_pump_target(step)
             # Preserve the original command result and history for diagnostics.
             del unresolved[key]
 
@@ -341,9 +356,63 @@ class CommandManager:
     async def _fetch(self, kind):
         """Read targeted state without publishing an unverified preflight sample."""
         async with asyncio.timeout(READ_SECONDS):
-            values = await (self.spa.get_pumps() if kind == "pumps" else self.spa.get_lights())
+            if kind == "pumps":
+                values = await self.spa.get_pumps()
+            elif self.commissioning is not None:
+                values = await self.spa.get_lights(strict=True)
+            else:
+                values = await self.spa.get_lights()
         key_name = "id" if kind == "pumps" else "zone"
         return {getattr(item, key_name): item for item in values}
+
+    def _remember_pump_target(self, request: Request) -> None:
+        confirmed = (request.target, datetime.now(UTC))
+        self._last_pump_targets[request.key] = confirmed
+        self._pump_baselines[request.key] = confirmed
+        self._recheck_pumps.discard(request.key)
+
+    def _pump_conflict_at(self, request: Request, sample) -> datetime | None:
+        """Find the newest evidence contradicted by a proposed toggle."""
+        actual = self._state("pumps", sample)
+        if actual == request.target:
+            return None
+        baseline, at = self._pump_baselines.get(request.key, (None, None))
+        conflict = at if actual != baseline else None
+        target, confirmed_at = self._last_pump_targets.get(request.key, (None, None))
+        if target == request.target and (conflict is None or confirmed_at > conflict):
+            return confirmed_at
+        return conflict
+
+    async def _verify_pump_change(self, request: Request, sample, confirmed_at: datetime) -> None:
+        """Two identical /pumps reads can both predate a poll or confirmed target."""
+        detail = self.details[f"pumps:{request.key}"]
+        try:
+            async with asyncio.timeout(READ_SECONDS):
+                full = await self.spa.get_status_full()
+        except Exception as err:
+            detail["readback_error"] = self._error_label(err)
+            raise
+        # Assess this read independently, without publishing an unrelated
+        # inventory or advancing the operational coordinator's recovery state.
+        freshness = Freshness()
+        freshness.observe(full.properties, datetime.now(UTC))
+        item = next((pump for pump in full.pumps if pump.id == request.key), None)
+        same_pump = request.matches_pump(item)
+        if same_pump:
+            detail["full_status_actual"] = self._state("pumps", item)
+        at = freshness.status_at
+        # A newer overall timestamp can reflect an unrelated spa setting.
+        fields = full.properties.get("fieldsLastUpdated")
+        pumps_at = stamp(fields["pumps"]) if isinstance(fields, dict) and "pumps" in fields else at
+        if (
+            freshness.stale is not False or freshness.online is False
+            or at is None or at <= confirmed_at
+            or pumps_at is None or not confirmed_at < pumps_at <= at
+            or (self._latest_pump_status_at is not None and at < self._latest_pump_status_at)
+            or not same_pump or item.state.name != sample.state.name
+        ):
+            detail["readback_error"] = "No newer fullStatus confirming pump change"
+            raise ValueError("Unverified pump change")
 
     async def _read(self, kind, *, pump_preflight: Request | None = None):
         """Read pumps or lights and update their targeted state."""
@@ -352,26 +421,22 @@ class CommandManager:
             key = pump_preflight.key
             previous = self.confirmed[kind].get(key)
             first = fresh.get(key)
-            # The toggle endpoint would reverse a repeated absolute command if
-            # a single stale preflight sample were allowed to authorize a write.
+            conflict_at = self._pump_conflict_at(pump_preflight, first) if first is not None else None
             if pump_preflight.matches_pump(first) and (
-                previous is None
-                or previous.state.name != first.state.name
-                or (
-                    self._last_pump_targets.get(key) == pump_preflight.target
-                    and self._state(kind, first) != pump_preflight.target
-                )
+                previous is None or previous.state.name != first.state.name
+                or conflict_at is not None or key in self._recheck_pumps
             ):
                 await self._pause(kind, monotonic())
                 fresh = await self._fetch(kind)
                 second = fresh.get(key)
                 if (
                     pump_preflight.matches_pump(second)
-                    and first.state.name != second.state.name
                     and self._state(kind, second) != pump_preflight.target
                 ):
-                    # Keep the trusted cache and do not guess which state is current.
-                    raise ValueError("Inconsistent pump preflight")
+                    if first.state.name != second.state.name:
+                        raise ValueError("Inconsistent pump preflight")
+                    if conflict_at is not None and self._pending[kind].get(key) is pump_preflight:
+                        await self._verify_pump_change(pump_preflight, second, conflict_at)
         self.confirmed[kind].update(fresh)
         self._revision[kind] += 1
         self._guard_until[kind] = monotonic() + FULL_GUARD_SECONDS
@@ -454,7 +519,7 @@ class CommandManager:
                             count = 0
                         if count >= 2:
                             if kind == "pumps":
-                                self._last_pump_targets[request.key] = request.target
+                                self._remember_pump_target(request)
                             return True
                     await self._pause(kind, began, retry_after)
         except TimeoutError:
@@ -478,6 +543,8 @@ class CommandManager:
             if kind == "pumps" and not request.matches_pump(fresh[request.key]):
                 return "preflight_failed", "pump type or capability changed"
         except Exception as err:
+            if kind == "pumps" and self._pending[kind].get(request.key) is not request:
+                return "superseded", None
             return "preflight_failed", self._error_label(err)
         if unresolved is not None:
             unresolved.poll_match = None
@@ -504,7 +571,7 @@ class CommandManager:
             return "preflight_failed", "pump missing or capability changed"
         if self._matches(kind, request):
             if kind == "pumps":
-                self._last_pump_targets[request.key] = request.target
+                self._remember_pump_target(request)
             return "already_confirmed", None
 
         # If a newer same-device request arrived during the preflight, do not
@@ -517,8 +584,10 @@ class CommandManager:
         """Send a pump command and verify the resulting state."""
         if isinstance(request.target, str):
             return await self._execute_speed(request)
+        return await self._toggle_pump(request)
 
-        kind = "pumps"
+    async def _toggle_pump(self, request):
+        """Attempt one toggle. A rejected POST needs a new explicit request."""
         write_error = None
         began = monotonic()
         request.write_started_at = datetime.now(UTC)
@@ -526,12 +595,15 @@ class CommandManager:
             async with asyncio.timeout(WRITE_SECONDS):
                 await self.spa.request("POST", f"pumps/{request.key}/toggle")
         except Exception as err:
-            # Even a transport error can mean the physical command arrived.
-            # Never repeat a toggle automatically; reconcile via reads only.
             write_error = self._error_label(err)
-
-        self.details[f"{kind}:{request.key}"]["write_seconds"] = round(monotonic() - began, 3)
-        if await self._confirm(kind, request):
+            if getattr(err, "request_rejected", False):
+                self._recheck_pumps.add(request.key)
+                return "write_rejected", write_error
+            # An ambiguous failure can mean the physical command arrived.
+            # Never repeat a toggle automatically. Reconcile via reads only.
+        finally:
+            self.details[f"pumps:{request.key}"]["write_seconds"] = round(monotonic() - began, 3)
+        if await self._confirm("pumps", request):
             return ("confirmed_after_write_error" if write_error else "confirmed"), write_error
         return self._unconfirmed_pump(request, write_error)
 
@@ -749,22 +821,10 @@ class CommandManager:
                 request.key, expected, request.ready,
                 pump_identity=request.pump_identity, pump_start=pump.state.name,
             )
-            write_error = None
-            began = monotonic()
-            step.write_started_at = datetime.now(UTC)
-            try:
-                async with asyncio.timeout(WRITE_SECONDS):
-                    await self.spa.request("POST", f"pumps/{request.key}/toggle")
-            except Exception as err:
-                write_error = self._error_label(err)
-
-            self.details[f"{kind}:{request.key}"]["write_seconds"] = round(monotonic() - began, 3)
-            if not await self._confirm(kind, step):
-                return self._unconfirmed_pump(step, write_error)
-
-            if expected == request.target:
-                return ("confirmed_after_write_error" if write_error else "confirmed"), write_error
-            if write_error:
+            outcome, write_error = await self._toggle_pump(step)
+            if expected == request.target or outcome not in ("confirmed", "confirmed_after_write_error"):
+                return outcome, write_error
+            if outcome == "confirmed_after_write_error":
                 # Intermediate step reached but write result was ambiguous:
                 # do not start another toggle automatically.
                 return "write_unconfirmed", write_error
