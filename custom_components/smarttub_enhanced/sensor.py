@@ -152,6 +152,13 @@ class SmartTubNetworkSensor(SmartTubEntity, SensorEntity):
         status = self.spa_status
         return network_values(status.properties).get(self._key) if status else None
 
+    @property
+    def extra_state_attributes(self):
+        if self._key != "wifi_network_name" or (status := self.spa_status) is None:
+            return {}
+        connected_at = network_values(status.properties)["wifi_last_connection"]
+        return {"last_connection_timestamp": connected_at.isoformat()} if connected_at else {}
+
 
 class SmartTubUptimeSensor(SmartTubEntity, SensorEntity):
     """Reported uptime in hours, with human-readable days/hours/minutes."""

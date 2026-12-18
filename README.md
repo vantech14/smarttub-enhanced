@@ -115,7 +115,7 @@ Monitor the health, connectivity and performance of your SmartTub connection.
 - **Stale response** warning for suspected outdated spa data.
 - API response times.
 - Cellular signal strength and quality.
-- Network operator information.
+- Network operator information and last reported Wi-Fi SSID with connection timestamp (when available).
 - Hardware and controller uptime.
 - Recent command history.
 - Downloadable diagnostic information.

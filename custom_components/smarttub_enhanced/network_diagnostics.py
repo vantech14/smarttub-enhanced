@@ -26,15 +26,19 @@ def timestamp(value):
 def network_values(properties):
     signal = properties.get("signal")
     signal = signal if isinstance(signal, dict) else {}
+    wifi = properties.get("lastWifi")
+    wifi = wifi if isinstance(wifi, dict) else {}
+    ssid = wifi.get("ssid")
     return {
         "cellular_signal_strength": percentage(signal.get("strength")),
         "cellular_signal_quality": percentage(signal.get("quality")),
         "network_operator": text_value(signal.get("networkName")),
         "network_country": text_value(signal.get("country")),
         "signal_last_updated": timestamp(signal.get("updateAt")),
-        # lastWifi has only been observed as null, including after Wi-Fi setup.
-        # Reserve stable entity IDs, but never infer an active bearer from a
-        # historical cellular reading or a configured SSID.
-        "wifi_network_name": None,
+        # Historical Wi-Fi association, not proof of the active network bearer.
+        # Preserve the SSID verbatim, including meaningful spaces.
+        "wifi_network_name": ssid if isinstance(ssid, str) and ssid else None,
+        "wifi_last_connection": timestamp(wifi.get("lastConnectionTimestamp")),
+        # No Wi-Fi signal measurement has been verified.
         "wifi_signal_strength": None,
     }

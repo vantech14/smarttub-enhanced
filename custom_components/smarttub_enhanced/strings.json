@@ -369,7 +369,7 @@
       },
       "advanced_diagnostics": {
         "title": "Advanced diagnostics",
-        "description": "Optional hardware uptime polling runs once an hour. Use Refresh advanced diagnostics at any time, even with automatic polling disabled. Enable the desired diagnostic entities on the device page. Cellular readings use existing status data. Wi-Fi entities remain unknown until supported API fields are validated. Changes reload the integration.",
+        "description": "Optional hardware uptime polling runs once an hour. Use Refresh advanced diagnostics at any time, even with automatic polling disabled. Enable the desired diagnostic entities on the device page. Cellular readings use existing status data. Wi-Fi network name shows the last reported SSID and connection timestamp when available. Wi-Fi signal strength remains unknown until supported API fields are validated. Changes reload the integration.",
         "data": {
           "advanced_hardware_enabled": "Automatic hardware diagnostics"
         }

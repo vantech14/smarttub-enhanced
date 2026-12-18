@@ -24,7 +24,7 @@ API connectivity and last successful communication reflect the most recent opera
 
 The one-hour threshold is provisional. A quiet spa may go hours without a change. Neither a warning nor a successful API reply establishes physical connectivity. For notifications, trigger on a change to **On** and treat **Unknown** separately from recovery. Check the spa before retrying a command. The warning itself never sends a command or takes controls offline.
 
-Cellular signal strength and quality (percent), operator, country and signal update timestamp use the normal status response. Wi-Fi name and signal strength are provisioned but may remain unknown because the Wi-Fi response schema has not been validated. No inferred connection technology or active bearer is reported.
+Cellular signal strength and quality (percent), operator, country and signal update timestamp use the normal status response. Wi-Fi network name displays the last reported SSID from `fullStatus.lastWifi.ssid`, with `last_connection_timestamp` as an attribute when supplied. This is historical association data, not confirmation of the current Wi-Fi connection. Wi-Fi signal strength remains unknown because no verified Wi-Fi measurement has been observed. No inferred connection technology or active bearer is reported.
 
 Optional module, network and tub-controller uptime sensors use the independent debugStatus endpoint. Uptime is displayed in hours with days/hours/minutes and raw-second attributes.
 
@@ -46,7 +46,7 @@ Downloads omit account configuration and include only selected status fields. Re
 | Pump reports `write_rejected` | Check the current speed and allow any rate limit to expire. A new request checks the pump again before sending a toggle. |
 | Reminder or filtration action failed | Follow the Home Assistant message for sign-in or rate limits. After a timeout, connection loss or server error, check the setting in the app before repeating the action. |
 | Command remains unresolved | Check physical equipment and official app; do not blindly retry a toggle. |
-| Wi-Fi sensor unknown | Wi-Fi response remains provisional. Unknown is not proof that Wi-Fi is disconnected. |
+| Wi-Fi sensor unknown | The API may not return a last reported SSID or a verified Wi-Fi signal measurement. Unknown is not proof that Wi-Fi is disconnected. |
 | Temperature/rate unknown | Allow valid timestamped heating/cooling observations to accumulate. |
 | Energy refresh failed | Check the Home Assistant log and available storage. Pending saves retry on the next refresh. Preserve damaged history and restore a known good backup. |
 | No spas found during setup | Check the spa is linked to the account in the SmartTub app. Home Assistant retries discovery automatically. |

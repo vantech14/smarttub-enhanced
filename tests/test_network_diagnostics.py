@@ -1,4 +1,4 @@
-"""Offline tests for confirmed cellular fields and provisional network sensors."""
+"""Offline tests for confirmed cellular and historical Wi-Fi fields."""
 import importlib.util
 from pathlib import Path
 import unittest
@@ -36,8 +36,23 @@ class NetworkTests(unittest.TestCase):
         self.assertEqual(network.percentage(100), 100)
         self.assertIsNone(network.timestamp("2026-12-08T05:51:11"))
 
-    def test_unknown_wifi_schema_is_not_guessed(self):
-        result = network.network_values({"lastWifi": {"ssid": "example", "strength": -70}})
-        self.assertIsNone(result["wifi_network_name"])
+    def test_wifi_association_does_not_imply_active_bearer_or_signal(self):
+        result = network.network_values({"lastWifi": {"ssid": "Example Wi-Fi",
+                                        "lastConnectionTimestamp": "2026-12-08T12:21:15.129766Z",
+                                        "strength": -70}, "signal": {"strength": 64}})
+        self.assertEqual(result["wifi_network_name"], "Example Wi-Fi")
+        self.assertEqual(result["wifi_last_connection"].isoformat(), "2026-12-08T12:21:15.129766+00:00")
+        self.assertEqual(result["cellular_signal_strength"], 64)
         self.assertIsNone(result["wifi_signal_strength"])
         self.assertNotIn("network_connection_type", result)
+
+    def test_missing_or_invalid_wifi_fields(self):
+        for wifi in (None, [], "invalid", {}, {"ssid": 123}, {"ssid": ""}):
+            result = network.network_values({"lastWifi": wifi})
+            self.assertIsNone(result["wifi_network_name"])
+            self.assertIsNone(result["wifi_last_connection"])
+            self.assertIsNone(result["wifi_signal_strength"])
+        result = network.network_values({"lastWifi": {"ssid": " Wi-Fi ",
+                                        "lastConnectionTimestamp": "invalid"}})
+        self.assertEqual(result["wifi_network_name"], " Wi-Fi ")
+        self.assertIsNone(result["wifi_last_connection"])
