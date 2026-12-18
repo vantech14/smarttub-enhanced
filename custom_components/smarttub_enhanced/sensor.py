@@ -142,7 +142,7 @@ class SmartTubNetworkSensor(SmartTubEntity, SensorEntity):
         super().__init__(coordinator, spa, key)
         self._key = key
         self._attr_translation_key = key
-        if key in ("cellular_signal_strength", "cellular_signal_quality"):
+        if key in ("cellular_signal_strength", "cellular_signal_quality", "wifi_signal_strength"):
             self._attr_native_unit_of_measurement = "%"
         elif key == "signal_last_updated":
             self._attr_device_class = SensorDeviceClass.TIMESTAMP

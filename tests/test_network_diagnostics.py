@@ -56,3 +56,15 @@ class NetworkTests(unittest.TestCase):
                                         "lastConnectionTimestamp": "invalid"}})
         self.assertEqual(result["wifi_network_name"], " Wi-Fi ")
         self.assertIsNone(result["wifi_last_connection"])
+
+    def test_provisional_wifi_signal_percentage(self):
+        for strength in (0, 37, 64.5, 100):
+            result = network.network_values({"lastWifi": {"strength": strength},
+                                            "signal": {"strength": 91}})
+            self.assertEqual(result["wifi_signal_strength"], strength)
+            self.assertEqual(result["cellular_signal_strength"], 91)
+        for strength in (None, -70, 101, True, "64", float("nan"), float("inf")):
+            result = network.network_values({"lastWifi": {"strength": strength},
+                                            "signal": {"strength": 91}})
+            self.assertIsNone(result["wifi_signal_strength"])
+            self.assertEqual(result["cellular_signal_strength"], 91)

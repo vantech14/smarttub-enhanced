@@ -3,7 +3,7 @@
 ## 1.2.2 — Wi-Fi diagnostics
 
 - Populate the existing Wi-Fi network name sensor from the last reported SSID, with a connection timestamp attribute when supplied.
-- Keep Wi-Fi signal strength unknown and do not infer the active connection type. No new entities or API requests.
+- Provisionally read Wi-Fi signal strength from `lastWifi.strength` as a percentage (0–100); keep missing or invalid readings unknown and do not infer the active connection type. No new entities or API requests.
 - Leave maintenance reminders and their existing `days` attributes unchanged.
 
 ## 1.2.0 — Polling and diagnostics

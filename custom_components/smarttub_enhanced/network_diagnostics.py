@@ -1,4 +1,4 @@
-"""Pure parsing of confirmed SmartTub network fields; no guessed Wi-Fi schema."""
+"""Parse SmartTub network fields with defensively validated Wi-Fi strength."""
 from datetime import datetime
 from math import isfinite
 
@@ -39,6 +39,7 @@ def network_values(properties):
         # Preserve the SSID verbatim, including meaningful spaces.
         "wifi_network_name": ssid if isinstance(ssid, str) and ssid else None,
         "wifi_last_connection": timestamp(wifi.get("lastConnectionTimestamp")),
-        # No Wi-Fi signal measurement has been verified.
-        "wifi_signal_strength": None,
+        # Provisional assumption: lastWifi.strength is a percentage like signal.strength.
+        # Never substitute a cellular value or reinterpret out-of-range readings.
+        "wifi_signal_strength": percentage(wifi.get("strength")),
     }
