@@ -72,6 +72,23 @@ class MarketplaceTests(IsolatedAsyncioTestCase):
         self.assertLess(readme.index(redirects[0]), readme.index(asset))
         self.assertLess(readme.index(asset), readme.index("## Installation"))
 
+    def test_marketplace_shows_statistics_and_checks_without_install_buttons(self):
+        header = (ROOT / "README.md").read_text().split("## Installation", 1)[0]
+        start = "<!-- ha-marketplace:exclude-start -->"
+        end = "<!-- ha-marketplace:exclude-end -->"
+        self.assertEqual(header.count(start), 1)
+        self.assertEqual(header.count(end), 1)
+        before, hidden = header.split(start)
+        buttons, after = hidden.split(end)
+        self.assertIn("/redirect/marketplace_repository/", buttons)
+        self.assertIn(f"/releases/latest/download/{FILENAME}", buttons)
+        visible = before + after
+        self.assertIn(f"/github/v/release/{REPOSITORY}", visible)
+        for prefix in ("latest/", ""):
+            self.assertIn(f"/github/downloads/{REPOSITORY}/{prefix}{FILENAME}.svg", visible)
+        for workflow in ("hassfest", "validate", "command-tests", "thermal-tests"):
+            self.assertIn(f"/actions/workflows/{workflow}.yaml/badge.svg?branch=main", visible)
+
     def test_release_refuses_mismatched_version(self):
         with self.assertRaises(ValueError):
             build_zip("v0.0.0", self.root)

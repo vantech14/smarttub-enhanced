@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.2.4 — Marketplace badges
+
+- Show the latest GitHub release, latest and total ZIP downloads, HACS and Hassfest validation, and command and thermal regression results on the Marketplace page.
+- Keep the installation buttons and instructions at the top of the GitHub README. Spa controls, polling and stored data are unchanged.
+
 ## 1.2.3 — Marketplace installation
 
 - Marketplace now installs the same `smarttub_enhanced.zip` available from GitHub Releases. GitHub counts downloads of this file, including updates and repeat downloads.
