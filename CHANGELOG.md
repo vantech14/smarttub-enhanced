@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.2.3 — Marketplace installation
+
+- Marketplace now installs the same `smarttub_enhanced.zip` available from GitHub Releases. GitHub counts downloads of this file, including updates and repeat downloads.
+- Move the My Home Assistant button to the top of the README and update manual installation instructions for the new ZIP layout.
+- No changes to spa controls, polling, settings or stored data. No telemetry was added to the integration.
+
 ## 1.2.2 — Wi-Fi diagnostics
 
 - Populate the existing Wi-Fi network name sensor from the last reported SSID, with a connection timestamp attribute when supplied.

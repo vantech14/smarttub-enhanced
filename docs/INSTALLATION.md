@@ -22,12 +22,20 @@ For a new installation or a migration from the built-in integration or Enhanced 
 
 New users can add the repository through Home Assistant Marketplace as a custom integration, or install manually. The independent domain avoids overriding the built-in SmartTub integration and is intended to simplify future Marketplace catalogue submission. Default catalogue acceptance is not guaranteed.
 
+### Home Assistant Marketplace
+
+1. [Open SmartTub Enhanced in My Home Assistant](https://my.home-assistant.io/redirect/marketplace_repository/?owner=vantech14&repository=smarttub-enhanced&category=integration). If prompted, add `https://github.com/vantech14/smarttub-enhanced` as a custom repository in the **Integration** category.
+2. Select the release and install it. Restart Home Assistant if prompted.
+3. For a new installation, open **Settings → Devices & services → Add integration**, select **SmartTub Enhanced** and sign in. For an update, keep the existing entry.
+
+Marketplace reads the selected release's `hacs.json`. Through v1.2.2 it uses the repository source archive. From v1.2.3 it uses the same `smarttub_enhanced.zip` as the README download button. If a newly published release is missing its ZIP, wait for the packaging workflow to finish before retrying.
+
 For existing V1.0.x users, manual migration is the verified installation approach on the maintainer's J-375. Marketplace upgrades across the domain change have not been validated end to end. Do not delete the legacy config entry before importing.
 
 ### Manual installation
 
-1. Download and extract the source ZIP from the [latest GitHub release](https://github.com/vantech14/smarttub-enhanced/releases/latest).
-2. Copy the complete `custom_components/smarttub_enhanced` directory, including the API and translations, into `/config/custom_components`.
+1. Download `smarttub_enhanced.zip` from the [latest GitHub release](https://github.com/vantech14/smarttub-enhanced/releases/latest) and extract it to a temporary folder.
+2. Locate the folder containing `manifest.json` and `__init__.py`. For packaged releases after v1.2.2, these files are at the root of the ZIP. For v1.2.2 and GitHub source archives, open `custom_components/smarttub_enhanced` inside the extracted files. Copy that folder's **contents** into `/config/custom_components/smarttub_enhanced/`, including all subfolders. Check that the manifest is at `/config/custom_components/smarttub_enhanced/manifest.json`.
 3. Restart HA. Under Settings → Devices & services, add **SmartTub Enhanced** and enter the same SmartTub account credentials.
 4. If one matching disabled legacy entry is found, choose whether to copy its settings and history. The default is No; select Yes to import. The source is left untouched. The new entry copies the legacy options and imports available energy/thermal stores into its own namespace, without overwriting an existing destination store.
 5. Check that the integration loads, the correct spa is discovered, and imported profiles, energy totals and thermal rates are as expected. If import fails, keep the previous entry and inspect the logs; do not delete the original data.
