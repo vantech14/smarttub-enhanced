@@ -1,7 +1,14 @@
 # SmartTub Enhanced
 
 <!-- ha-marketplace:exclude-start -->
-[![Latest GitHub release](https://img.shields.io/github/v/release/vantech14/smarttub-enhanced)](https://github.com/vantech14/smarttub-enhanced/releases/latest)
+[![Download the latest SmartTub Enhanced ZIP](https://img.shields.io/badge/Download_latest_ZIP-087F5B?style=for-the-badge&logo=github&logoColor=white)](https://github.com/vantech14/smarttub-enhanced/releases/latest/download/smarttub_enhanced.zip)
+[![Latest GitHub release](https://img.shields.io/github/v/release/vantech14/smarttub-enhanced?style=for-the-badge&label=Release)](https://github.com/vantech14/smarttub-enhanced/releases/latest)
+
+[![ZIP downloads for the latest release](https://img.shields.io/github/downloads/vantech14/smarttub-enhanced/latest/smarttub_enhanced.zip.svg?displayAssetName=false&label=Latest%20ZIP%20downloads&color=0078A8)](https://github.com/vantech14/smarttub-enhanced/releases/latest)
+[![ZIP downloads across all releases](https://img.shields.io/github/downloads/vantech14/smarttub-enhanced/smarttub_enhanced.zip.svg?displayAssetName=false&label=Total%20ZIP%20downloads&color=0078A8)](https://github.com/vantech14/smarttub-enhanced/releases)
+
+**What counts?** GitHub counts only downloads of `smarttub_enhanced.zip`, the file linked by the button above. Downloads of the same file from Releases or a direct link also count. **Code → Download ZIP** and automatic source archives are excluded. Tracking began with v1.2.2.
+
 [![Hassfest on main](https://github.com/vantech14/smarttub-enhanced/actions/workflows/hassfest.yaml/badge.svg?branch=main)](https://github.com/vantech14/smarttub-enhanced/actions/workflows/hassfest.yaml?query=branch%3Amain)
 [![HACS validation on main](https://github.com/vantech14/smarttub-enhanced/actions/workflows/validate.yaml/badge.svg?branch=main)](https://github.com/vantech14/smarttub-enhanced/actions/workflows/validate.yaml?query=branch%3Amain)
 
@@ -20,7 +27,7 @@ Designed around the capabilities of your individual spa, the integration provide
 <!-- ha-marketplace:exclude-start -->
 ## Installation
 
-Use the button below to add SmartTub Enhanced as a **custom repository**, or follow the [manual installation steps](docs/INSTALLATION.md#manual-installation).
+For [manual installation](docs/INSTALLATION.md#manual-installation), extract the ZIP above and copy `custom_components/smarttub_enhanced` into `/config/custom_components/`. To install through Home Assistant Marketplace, use the button below to add SmartTub Enhanced as a **custom repository**.
 
 [![Open in Home Assistant Marketplace](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=vantech14&repository=smarttub-enhanced&category=integration)
 
