@@ -1,5 +1,14 @@
 # SmartTub Enhanced
 
+<!-- ha-marketplace:exclude-start -->
+[![Latest GitHub release](https://img.shields.io/github/v/release/vantech14/smarttub-enhanced)](https://github.com/vantech14/smarttub-enhanced/releases/latest)
+[![Hassfest on development](https://github.com/vantech14/smarttub-enhanced/actions/workflows/hassfest.yaml/badge.svg?branch=development)](https://github.com/vantech14/smarttub-enhanced/actions/workflows/hassfest.yaml?query=branch%3Adevelopment)
+[![HACS validation on development](https://github.com/vantech14/smarttub-enhanced/actions/workflows/validate.yaml/badge.svg?branch=development)](https://github.com/vantech14/smarttub-enhanced/actions/workflows/validate.yaml?query=branch%3Adevelopment)
+
+[![Command regression tests on development](https://github.com/vantech14/smarttub-enhanced/actions/workflows/command-tests.yaml/badge.svg?branch=development)](https://github.com/vantech14/smarttub-enhanced/actions/workflows/command-tests.yaml?query=branch%3Adevelopment)
+[![Thermal regression tests on development](https://github.com/vantech14/smarttub-enhanced/actions/workflows/thermal-tests.yaml/badge.svg?branch=development)](https://github.com/vantech14/smarttub-enhanced/actions/workflows/thermal-tests.yaml?query=branch%3Adevelopment)
+<!-- ha-marketplace:exclude-end -->
+
 <img src="custom_components/smarttub_enhanced/brand/icon.png" alt="SmartTub Enhanced logo" width="160">
 
 **More control, better feedback and greater insight into your SmartTub-connected spa, directly from Home Assistant.**
@@ -12,6 +21,8 @@ Designed around the capabilities of your individual spa, the integration provide
 
 <!-- ha-marketplace:exclude-start -->
 ## Installation
+
+Use the button below to add SmartTub Enhanced as a **custom repository**, or follow the [manual installation steps](docs/INSTALLATION.md#manual-installation).
 
 [![Open in Home Assistant Marketplace](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=vantech14&repository=smarttub-enhanced&category=integration)
 
