@@ -2,11 +2,11 @@
 
 <!-- ha-marketplace:exclude-start -->
 [![Latest GitHub release](https://img.shields.io/github/v/release/vantech14/smarttub-enhanced)](https://github.com/vantech14/smarttub-enhanced/releases/latest)
-[![Hassfest on development](https://github.com/vantech14/smarttub-enhanced/actions/workflows/hassfest.yaml/badge.svg?branch=development)](https://github.com/vantech14/smarttub-enhanced/actions/workflows/hassfest.yaml?query=branch%3Adevelopment)
-[![HACS validation on development](https://github.com/vantech14/smarttub-enhanced/actions/workflows/validate.yaml/badge.svg?branch=development)](https://github.com/vantech14/smarttub-enhanced/actions/workflows/validate.yaml?query=branch%3Adevelopment)
+[![Hassfest on main](https://github.com/vantech14/smarttub-enhanced/actions/workflows/hassfest.yaml/badge.svg?branch=main)](https://github.com/vantech14/smarttub-enhanced/actions/workflows/hassfest.yaml?query=branch%3Amain)
+[![HACS validation on main](https://github.com/vantech14/smarttub-enhanced/actions/workflows/validate.yaml/badge.svg?branch=main)](https://github.com/vantech14/smarttub-enhanced/actions/workflows/validate.yaml?query=branch%3Amain)
 
-[![Command regression tests on development](https://github.com/vantech14/smarttub-enhanced/actions/workflows/command-tests.yaml/badge.svg?branch=development)](https://github.com/vantech14/smarttub-enhanced/actions/workflows/command-tests.yaml?query=branch%3Adevelopment)
-[![Thermal regression tests on development](https://github.com/vantech14/smarttub-enhanced/actions/workflows/thermal-tests.yaml/badge.svg?branch=development)](https://github.com/vantech14/smarttub-enhanced/actions/workflows/thermal-tests.yaml?query=branch%3Adevelopment)
+[![Command regression tests on main](https://github.com/vantech14/smarttub-enhanced/actions/workflows/command-tests.yaml/badge.svg?branch=main)](https://github.com/vantech14/smarttub-enhanced/actions/workflows/command-tests.yaml?query=branch%3Amain)
+[![Thermal regression tests on main](https://github.com/vantech14/smarttub-enhanced/actions/workflows/thermal-tests.yaml/badge.svg?branch=main)](https://github.com/vantech14/smarttub-enhanced/actions/workflows/thermal-tests.yaml?query=branch%3Amain)
 <!-- ha-marketplace:exclude-end -->
 
 <img src="custom_components/smarttub_enhanced/brand/icon.png" alt="SmartTub Enhanced logo" width="160">
@@ -16,8 +16,6 @@
 SmartTub Enhanced is an independent custom integration providing advanced lighting control, intelligent equipment discovery, responsive controls, energy monitoring and heating and cooling performance analysis for SmartTub-connected spas.
 
 Designed around the capabilities of your individual spa, the integration provides native Home Assistant entities for monitoring, control and automation.
-
-> **Development branch** · This build contains unreleased changes. See [remaining work and hardware checks](docs/DEVELOPMENT.md#remaining-work) before testing.
 
 <!-- ha-marketplace:exclude-start -->
 ## Installation
