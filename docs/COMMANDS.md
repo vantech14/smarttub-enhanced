@@ -4,6 +4,38 @@
 
 SmartTub Enhanced distinguishes a requested state from a confirmed cloud readback. A control can display the latest user target before the hardware has responded; this optimistic display is not proof of execution.
 
+## Heating presets
+
+Choose **Auto**, **Night** or **Day** on the thermostat. Night corresponds to SmartTub’s `ECONOMY` mode. Smart is an app-managed schedule that asks for times and temperatures. The integration does not configure it.
+
+For Home Assistant scheduling, turn off any competing Smart schedule and select **Auto** as the thermostat preset. The HVAC mode stays `heat`. Use `climate.set_temperature` to change the target on a schedule or in response to demand, such as a solar surplus. The spa controls the heater.
+
+This example raises the target at 16:00 and lowers it at 22:00. Replace the entity ID in both places and adjust the times and temperatures for your spa. The example uses Celsius. It skips a change if you have switched away from Auto.
+
+```yaml
+alias: Spa heating schedule
+triggers:
+  - trigger: time
+    at: "16:00:00"
+    id: warm
+  - trigger: time
+    at: "22:00:00"
+    id: setback
+conditions:
+  - condition: state
+    entity_id: climate.spa_thermostat
+    attribute: preset_mode
+    state: "auto"
+actions:
+  - action: climate.set_temperature
+    target:
+      entity_id: climate.spa_thermostat
+    data:
+      temperature: "{{ 38 if trigger.id == 'warm' else 35 }}"
+```
+
+**Upgrading** — Update dashboard controls, `climate.set_preset_mode` calls and preset conditions from `none` to `auto` and from `eco` to `night`. Keep `day` as it is. Review uses of `ready` individually because there is no direct equivalent.
+
 ## Command lifecycle
 
 1. Publish the requested state.

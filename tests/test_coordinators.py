@@ -294,6 +294,28 @@ class Coordinators(IsolatedAsyncioTestCase):
         self.controller.async_register_devices.assert_not_called()
         self.assertFalse(self.controller.coordinators)
 
+    async def test_spa_heating_presets(self):
+        await self.setup_spas()
+        thermostat = self.entity("Thermostat")
+        self.assertEqual(thermostat.preset_modes, ["auto", "night", "day"])
+        for mode in ("SMART", "READY", "REST"):
+            with self.assertRaises(ValueError):
+                thermostat.commands.submit("config", "heatMode", mode)
+        with patch.object(thermostat, "commands") as commands:
+            for preset, mode in (("auto", "AUTO"), ("night", "ECONOMY"), ("day", "DAY")):
+                commands.displayed.return_value = mode
+                self.assertEqual(thermostat.preset_mode, preset)
+                await thermostat.async_set_preset_mode(preset)
+                commands.submit.assert_called_once_with("config", "heatMode", mode)
+                commands.submit.reset_mock()
+            for mode in ("SMART", "READY", "REST", None):
+                commands.displayed.return_value = mode
+                self.assertIsNone(thermostat.preset_mode)
+            for preset in ("smart", "ready", "eco", "none"):
+                with self.assertRaises(HomeAssistantError):
+                    await thermostat.async_set_preset_mode(preset)
+            commands.submit.assert_not_called()
+
     async def test_nominal_schedule_and_ids(self):
         await self.setup_spas()
         self.assertEqual(self.op.update_interval, timedelta(seconds=60))

@@ -5,8 +5,6 @@ from typing import Any, override
 from .api import Spa
 
 from homeassistant.components.climate import (
-    PRESET_ECO,
-    PRESET_NONE,
     ClimateEntity,
     ClimateEntityFeature,
     HVACAction,
@@ -14,25 +12,16 @@ from homeassistant.components.climate import (
 )
 from homeassistant.const import ATTR_TEMPERATURE, UnitOfTemperature
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 
-from .command_manager import CommandManager, CONFIG_TEMPERATURE, CONFIG_HEAT_MODE
-from .const import DEFAULT_MAX_TEMP, DEFAULT_MIN_TEMP
+from .command_manager import CONFIG_HEAT_MODE, CONFIG_HEAT_MODES, CONFIG_TEMPERATURE, CommandManager
+from .const import DEFAULT_MAX_TEMP, DEFAULT_MIN_TEMP, DOMAIN
 from .controller import SmartTubConfigEntry
 from .entity import SmartTubEntity
 
-PRESET_DAY = "day"
-PRESET_READY = "ready"
-
-PRESET_MODES = {
-    Spa.HeatMode.AUTO: PRESET_NONE,
-    Spa.HeatMode.ECONOMY: PRESET_ECO,
-    Spa.HeatMode.DAY: PRESET_DAY,
-    Spa.HeatMode.READY: PRESET_READY,
-}
-
-HEAT_MODES = {v: k for k, v in PRESET_MODES.items()}
+HEAT_MODES = {preset: mode for mode, preset in CONFIG_HEAT_MODES.items()}
 
 HVAC_ACTIONS = {
     "OFF": HVACAction.IDLE,
@@ -73,7 +62,7 @@ class SmartTubThermostat(SmartTubEntity, ClimateEntity):
     _attr_native_temperature_unit = UnitOfTemperature.CELSIUS
     _attr_min_temp = DEFAULT_MIN_TEMP
     _attr_max_temp = DEFAULT_MAX_TEMP
-    _attr_preset_modes = list(PRESET_MODES.values())
+    _attr_preset_modes = list(HEAT_MODES)
     _attr_translation_key = "thermostat"
 
     def __init__(
@@ -129,7 +118,7 @@ class SmartTubThermostat(SmartTubEntity, ClimateEntity):
     def preset_mode(self) -> str | None:
         """Return the requested or confirmed preset mode."""
         mode = self.commands.displayed("config", CONFIG_HEAT_MODE)
-        return PRESET_MODES.get(Spa.HeatMode.__members__.get(mode))
+        return CONFIG_HEAT_MODES.get(mode)
 
     @property
     @override
@@ -153,5 +142,9 @@ class SmartTubThermostat(SmartTubEntity, ClimateEntity):
     @override
     async def async_set_preset_mode(self, preset_mode: str) -> None:
         """Activate the specified preset mode."""
-        heat_mode = HEAT_MODES[preset_mode]
-        self.commands.submit("config", CONFIG_HEAT_MODE, heat_mode.name)
+        heat_mode = HEAT_MODES.get(preset_mode)
+        if heat_mode is None:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN, translation_key="unsupported_heating_preset"
+            )
+        self.commands.submit("config", CONFIG_HEAT_MODE, heat_mode)

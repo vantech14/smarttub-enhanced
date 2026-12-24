@@ -28,7 +28,7 @@ FULL_GUARD_SECONDS = 5.0
 KINDS = ("pumps", "lights", "config")
 CONFIG_TEMPERATURE = "setTemperature"
 CONFIG_HEAT_MODE = "heatMode"
-CONFIG_HEAT_MODES = ("AUTO", "ECONOMY", "DAY", "READY")
+CONFIG_HEAT_MODES = {"AUTO": "auto", "ECONOMY": "night", "DAY": "day"}
 CONFIG_KEYS = (CONFIG_TEMPERATURE, CONFIG_HEAT_MODE)
 
 type ConfigValue = float | str

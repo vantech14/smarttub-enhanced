@@ -113,7 +113,7 @@ Energy consumption is estimated from available SmartTub data and should not be c
 - Primary and secondary filtration settings.
 - Maintenance reminders retain their `days` and `snoozed` attributes. For an inactive, unsnoozed reminder reporting zero days with a valid start date and interval, Home Assistant estimates the remaining days locally. Active warnings take priority.
 - Individual reset buttons restart ProClear and Refresh Water at 180 days, ClearRay at 365 days and Filter Clean at its reported interval. Use them only after maintenance and when those intervals suit your spa. Reset ClearRay only after replacing the UV bulb. A button sends one reset, checks the cloud and blocks repeat presses for 60 seconds. If confirmation fails, refresh the reminders before trying again.
-- Heating presets.
+- Heating presets are **Auto**, **Night** and **Day**. The SmartTub app’s **Smart** schedule is unsupported. For scheduled or demand-based heating, leave the spa on **Auto** and [automate the target temperature in Home Assistant](docs/COMMANDS.md#heating-presets).
 - Equipment fault monitoring.
 - Supported cover status monitoring.
 

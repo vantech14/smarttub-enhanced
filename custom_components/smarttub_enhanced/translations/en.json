@@ -72,7 +72,16 @@
     },
     "climate": {
       "thermostat": {
-        "name": "Thermostat"
+        "name": "Thermostat",
+        "state_attributes": {
+          "preset_mode": {
+            "state": {
+              "auto": "Auto",
+              "night": "Night",
+              "day": "Day"
+            }
+          }
+        }
       }
     },
     "light": {
@@ -391,6 +400,9 @@
     }
   },
   "exceptions": {
+    "unsupported_heating_preset": {
+      "message": "Choose Auto, Night or Day for the spa heating preset."
+    },
     "no_spas": {
       "message": "SmartTub returned no spas. Check that your spa is linked to this account in the SmartTub app. Home Assistant will retry automatically."
     },
