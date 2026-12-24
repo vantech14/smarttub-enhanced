@@ -3,6 +3,7 @@
 import asyncio
 from collections.abc import Callable
 from datetime import timedelta
+from functools import cached_property
 from time import monotonic
 
 from homeassistant.core import callback
@@ -12,6 +13,7 @@ from homeassistant.helpers.update_coordinator import (
 )
 
 from .const import MAX_CACHED_SECONDS, SCAN_INTERVAL
+from .filtration import FiltrationWriter
 
 
 class SpaCoordinator(TimestampDataUpdateCoordinator):
@@ -106,6 +108,10 @@ class SpaCoordinator(TimestampDataUpdateCoordinator):
 class OperationalCoordinator(SpaCoordinator):
     """Change HA's next interval in place, without a second polling timer."""
 
+    @cached_property
+    def filtration_writer(self):
+        return FiltrationWriter()
+
     failures = 0
     _success_at: float | None = None
     _retry_at = 0.0
@@ -133,6 +139,11 @@ class OperationalCoordinator(SpaCoordinator):
         if monotonic() < self._retry_at:
             return
         await super().async_manual_refresh()
+
+    async def async_confirm_filtration(self):
+        """Read back each UI edit even during the service refresh cooldown."""
+        if monotonic() >= self._retry_at:
+            await self.async_refresh()
 
     async def async_request_refresh(self):
         """Service and post-command refreshes must also respect Retry-After."""

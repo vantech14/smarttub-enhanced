@@ -1,5 +1,7 @@
 # SmartTub Enhanced
 
+> **Test build 1.2.5b1** — [Download this test branch](https://github.com/vantech14/smarttub-enhanced/archive/refs/heads/test/maintenance-heating-filtration.zip). Back up Home Assistant, replace the entire `custom_components/smarttub_enhanced` folder with the one from the archive and restart. The Marketplace and release buttons below install the stable build.
+
 <!-- ha-marketplace:exclude-start -->
 [![Open SmartTub Enhanced in Home Assistant Marketplace](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=vantech14&repository=smarttub-enhanced&category=integration)
 [![Download the latest SmartTub Enhanced ZIP](https://img.shields.io/badge/Download_latest_ZIP-087F5B?style=for-the-badge&logo=github&logoColor=white)](https://github.com/vantech14/smarttub-enhanced/releases/latest/download/smarttub_enhanced.zip)
@@ -110,7 +112,8 @@ Energy consumption is estimated from available SmartTub data and should not be c
 
 ## 🔧 Filtration and maintenance
 
-- Primary and secondary filtration settings.
+- Under **Configuration**, choose a primary filtration start from 00:00 to 23:00 in spa time and a duration of 2–24 hours. Supplemental filtration offers Away, Frequent and Infrequent. Controls appear when the spa reports the corresponding settings.
+- Change one setting at a time and wait for confirmation. If the cloud has not confirmed an edit, check the app before trying again. The existing cycle sensors show activity separately from the schedule.
 - Maintenance reminders retain their `days` and `snoozed` attributes. For an inactive, unsnoozed reminder reporting zero days with a valid start date and interval, Home Assistant estimates the remaining days locally. Active warnings take priority.
 - Individual reset buttons restart ProClear and Refresh Water at 180 days, ClearRay at 365 days and Filter Clean at its reported interval. Use them only after maintenance and when those intervals suit your spa. Reset ClearRay only after replacing the UV bulb. A button sends one reset, checks the cloud and blocks repeat presses for 60 seconds. If confirmation fails, refresh the reminders before trying again.
 - Heating presets are **Auto**, **Night** and **Day**. The SmartTub app’s **Smart** schedule is unsupported. For scheduled or demand-based heating, leave the spa on **Auto** and [automate the target temperature in Home Assistant](docs/COMMANDS.md#heating-presets).

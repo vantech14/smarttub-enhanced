@@ -17,6 +17,7 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from .const import ATTR_DURATION, ATTR_START_HOUR, SmartTubService, SmartTubServiceArgument, DOMAIN
 from .controller import SmartTubConfigEntry
 from .entity import SmartTubEntity, SmartTubOnboardSensorBase
+from .filtration import PRIMARY, SECONDARY
 from .network_diagnostics import network_values
 from .thermal_tracking import valid_temperature, stamp
 
@@ -427,11 +428,11 @@ class SmartTubPrimaryFiltrationCycle(SmartTubBuiltinSensor):
 
     async def async_set_primary_filtration(self, **kwargs):
         """Update primary filtration settings."""
-        await self.validate_filtration_config().set(
-            duration=kwargs.get(SmartTubServiceArgument.DURATION),
-            start_hour=kwargs.get(SmartTubServiceArgument.START_HOUR),
+        self.validate_filtration_config()
+        await self.coordinator.filtration_writer.apply(
+            self.coordinator, PRIMARY,
+            **{key: kwargs[key] for key in ("duration", "start_hour") if key in kwargs},
         )
-        await self.coordinator.async_request_refresh()
 
 
 class SmartTubSecondaryFiltrationCycle(SmartTubBuiltinSensor):
@@ -483,5 +484,7 @@ class SmartTubSecondaryFiltrationCycle(SmartTubBuiltinSensor):
         mode = smarttub.SpaSecondaryFiltrationCycle.SecondaryFiltrationMode[
             kwargs[SmartTubServiceArgument.MODE].upper()
         ]
-        await self.validate_filtration_config().set_mode(mode)
-        await self.coordinator.async_request_refresh()
+        self.validate_filtration_config()
+        await self.coordinator.filtration_writer.apply(
+            self.coordinator, SECONDARY, mode=mode
+        )

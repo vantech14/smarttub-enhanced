@@ -19,6 +19,7 @@ from custom_components import smarttub_enhanced as integration
 from custom_components.smarttub_enhanced.api import APIError, LoginFailed, Spa, SpaReminder, SpaStateFull
 from custom_components.smarttub_enhanced.binary_sensor import SmartTubError, SmartTubReminder
 from custom_components.smarttub_enhanced.const import DOMAIN, SmartTubService
+from custom_components.smarttub_enhanced.filtration import FiltrationWriter
 from custom_components.smarttub_enhanced.sensor import (
     SmartTubBuiltinSensor,
     SmartTubPrimaryFiltrationCycle,
@@ -42,6 +43,7 @@ class ServiceTests(IsolatedAsyncioTestCase):
             "secondaryFiltration": {"mode": "AWAY"},
         })
         self.coordinator = Mock(
+            filtration_writer=FiltrationWriter(),
             last_update_success=True,
             data={"status": status, "reminders": {"filter": reminder}},
             async_request_refresh=AsyncMock(),
@@ -171,6 +173,7 @@ class ServiceTests(IsolatedAsyncioTestCase):
             ):
                 with self.subTest(action=action, key=key):
                     self.spa.request.reset_mock()
+                    self.coordinator.filtration_writer = FiltrationWriter()
                     self.spa.request.side_effect = error
                     with self.assertRaises(HomeAssistantError) as raised:
                         await self.call(action, entity, **fields)

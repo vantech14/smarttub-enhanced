@@ -226,6 +226,20 @@
       }
     },
     "select": {
+      "primary_filtration_start_hour": {
+        "name": "Primary filtration start"
+      },
+      "primary_filtration_duration": {
+        "name": "Primary filtration duration"
+      },
+      "secondary_filtration_mode": {
+        "name": "Supplemental filtration",
+        "state": {
+          "away": "Away",
+          "frequent": "Frequent",
+          "infrequent": "Infrequent"
+        }
+      },
       "pump_speed": {
         "name": "Pump {pump_id} speed"
       }
@@ -420,6 +434,9 @@
     },
     "action_failed": {
       "message": "SmartTub could not confirm this action. Check the reported settings in the SmartTub app before trying again."
+    },
+    "filtration_pending": {
+      "message": "A filtration change is awaiting confirmation. Check the spa settings and wait up to one minute before trying again."
     },
     "incomplete_filtration": {
       "message": "The spa has not reported complete filtration settings. Refresh the spa status and try again."

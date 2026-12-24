@@ -294,6 +294,59 @@ class Coordinators(IsolatedAsyncioTestCase):
         self.controller.async_register_devices.assert_not_called()
         self.assertFalse(self.controller.coordinators)
 
+    async def test_filtration_discovery_and_edits(self):
+        await self.setup_spas()
+        self.assertNotIn(f"{self.a.id}-primary_filtration_duration", self.entities)
+        primary = {"cycle": 1, "startHour": 0, "duration": 5, "mode": "NORMAL"}
+        secondary = {"mode": "INFREQUENT", "enabled": False}
+
+        def report():
+            self.a.get_status_full.return_value = SpaStateFull(self.a, {
+                "primaryFiltration": primary, "secondaryFiltration": secondary,
+            })
+
+        async def apply(method, path, body):
+            if "primaryFiltrationConfig" in body:
+                primary.update(body["primaryFiltrationConfig"])
+            else:
+                secondary["mode"] = body["secondaryFiltrationConfig"]
+            report()
+
+        report()
+        await self.op.async_refresh()
+        start = self.entity("primary_filtration_start_hour")
+        duration = self.entity("primary_filtration_duration")
+        mode = self.entity("secondary_filtration_mode")
+        self.assertEqual(start.current_option, "00:00")
+        self.assertEqual(duration.current_option, "5 h")
+        self.assertEqual(mode.current_option, "infrequent")
+        self.assertEqual(len(start.options), 24)
+        self.assertEqual(len(duration.options), 23)
+        self.a.request.side_effect = apply
+        await start.async_select_option("23:00")
+        await duration.async_select_option("6 h")
+        self.a.request.assert_awaited_with("PATCH", "config", {"primaryFiltrationConfig": {
+            "cycle": 1, "startHour": 23, "duration": 6, "mode": "NORMAL",
+        }})
+        await mode.async_select_option("away")
+        self.a.request.assert_awaited_with("PATCH", "config", {"secondaryFiltrationConfig": "AWAY"})
+        await mode.async_select_option("away")
+        self.assertEqual(self.a.request.await_count, 3)
+        with self.assertRaises(HomeAssistantError):
+            await duration.async_select_option("1 h")
+        self.a.request.side_effect = None
+        for control, value in ((start, "09:00"), (duration, "3 h")):
+            with self.assertRaises(HomeAssistantError):
+                await control.async_select_option(value)
+        self.assertEqual(self.a.request.await_count, 4)
+        self.assertEqual(start.current_option, "23:00")
+        primary.pop("duration")
+        report()
+        await self.op.async_refresh()
+        self.assertFalse(start.available)
+        self.assertFalse(duration.available)
+        self.assertTrue(mode.available)
+
     async def test_spa_heating_presets(self):
         await self.setup_spas()
         thermostat = self.entity("Thermostat")
