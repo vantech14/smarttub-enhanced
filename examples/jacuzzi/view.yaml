@@ -1,0 +1,494 @@
+title: Jacuzzi
+path: jacuzzi
+icon: mdi:hot-tub
+type: sections
+max_columns: 1
+sections:
+  - type: grid
+    cards:
+      - type: custom:stack-in-card
+        mode: vertical
+        grid_options:
+          columns: full
+        cards:
+          - type: custom:button-card
+            color_type: label-card
+            name: Jacuzzi J-375
+            color: rgb(24, 4, 44)
+            tap_action:
+              action: none
+            styles:
+              name:
+                - color: white
+          - type: thermostat
+            entity: climate.jacuzzi_j_375_thermostat
+          - type: grid
+            columns: 2
+            square: false
+            cards:
+              - type: tile
+                entity: switch.jacuzzi_j_375_jet_p1
+                name: Jet P1
+                color: blue
+                tap_action:
+                  action: toggle
+                icon_tap_action:
+                  action: toggle
+                hold_action:
+                  action: more-info
+              - type: tile
+                entity: switch.jacuzzi_j_375_jet_p2
+                name: Jet P2
+                color: blue
+                tap_action:
+                  action: toggle
+                icon_tap_action:
+                  action: toggle
+                hold_action:
+                  action: more-info
+          - type: tile
+            entity: light.jacuzzi_j_375_interior_lights
+            name: Interior Lights
+            tap_action:
+              action: more-info
+            icon_tap_action:
+              action: toggle
+            features:
+              - type: light-brightness
+          - type: tile
+            entity: light.jacuzzi_j_375_exterior_lights
+            name: Exterior Lights
+            tap_action:
+              action: more-info
+            icon_tap_action:
+              action: toggle
+            features:
+              - type: light-brightness
+      - type: custom:stack-in-card
+        mode: vertical
+        grid_options:
+          columns: full
+        cards:
+          - type: custom:button-card
+            color_type: label-card
+            name: Jacuzzi Schedule
+            color: rgb(24, 4, 44)
+            tap_action:
+              action: none
+            styles:
+              name:
+                - color: white
+          - type: grid
+            columns: 2
+            square: false
+            cards:
+              - type: tile
+                entity: input_boolean.jacuzzi_auto_on
+                name: Auto On
+                icon: mdi:clock-start
+                tap_action:
+                  action: toggle
+                icon_tap_action:
+                  action: toggle
+                hold_action:
+                  action: more-info
+              - type: tile
+                entity: input_boolean.jacuzzi_auto_off
+                name: Auto Off
+                icon: mdi:clock-end
+                tap_action:
+                  action: toggle
+                icon_tap_action:
+                  action: toggle
+                hold_action:
+                  action: more-info
+          - type: entities
+            show_header_toggle: false
+            entities:
+              - type: section
+                label: On Settings
+              - entity: input_datetime.hc_jacuzzi_on
+                name: ON Time
+                icon: mdi:clock-outline
+              - entity: input_number.jacuzzi_on_temp
+                name: On Temperature
+                icon: mdi:thermometer
+              - type: section
+                label: Off Settings
+              - entity: input_datetime.hc_jacuzzi_off
+                name: OFF Time
+                icon: mdi:clock-outline
+              - entity: input_number.jacuzzi_off_temp
+                name: Off Temperature
+                icon: mdi:thermometer
+      - type: custom:stack-in-card
+        mode: vertical
+        grid_options:
+          columns: full
+        cards:
+          - type: custom:button-card
+            color_type: label-card
+            name: Jacuzzi Temperature & Performance
+            color: rgb(24, 4, 44)
+            tap_action:
+              action: none
+            styles:
+              name:
+                - color: white
+          - type: grid
+            columns: 2
+            square: false
+            cards:
+              - type: tile
+                entity: sensor.jacuzzi_j_375_water_temperature
+                name: Water Temp
+                icon: mdi:thermometer-water
+                color: orange
+              - type: tile
+                entity: sensor.jacuzzi_j_375_water_temperature_setpoint
+                name: Setpoint
+                icon: mdi:thermometer-check
+                color: orange
+              - type: tile
+                entity: sensor.jacuzzi_j_375_water_heating_rate
+                name: Heating Rate
+                icon: mdi:thermometer-chevron-up
+                color: red
+              - type: tile
+                entity: sensor.jacuzzi_j_375_water_cooling_rate
+                name: Cooling Rate
+                icon: mdi:thermometer-chevron-down
+                color: blue
+          - type: entities
+            show_header_toggle: false
+            entities:
+              - entity: sensor.jacuzzi_j_375_estimated_time_to_setpoint
+                name: Time to Setpoint
+                icon: mdi:timer-outline
+              - entity: sensor.jacuzzi_j_375_estimated_ready_time
+                name: Estimated Ready Time
+                icon: mdi:clock-check-outline
+              - entity: sensor.jacuzzi_j_375_water_temperature_last_updated
+                name: Temperature Updated
+                icon: mdi:update
+          - type: history-graph
+            hours_to_show: 48
+            entities:
+              - entity: sensor.jacuzzi_j_375_water_temperature
+                name: Water Temperature
+              - entity: sensor.jacuzzi_j_375_water_temperature_setpoint
+                name: Setpoint
+      - type: custom:stack-in-card
+        mode: vertical
+        grid_options:
+          columns: full
+        cards:
+          - type: custom:button-card
+            color_type: label-card
+            name: Jacuzzi Energy
+            color: rgb(24, 4, 44)
+            tap_action:
+              action: none
+            styles:
+              name:
+                - color: white
+          - type: grid
+            columns: 2
+            square: false
+            cards:
+              - type: tile
+                entity: sensor.jacuzzi_j_375_estimated_energy_yesterday
+                name: Yesterday
+                icon: mdi:lightning-bolt
+              - type: tile
+                entity: sensor.jacuzzi_j_375_estimated_energy_last_7_days
+                name: Last 7 Days
+                icon: mdi:calendar-week
+              - type: tile
+                entity: sensor.jacuzzi_j_375_estimated_energy_last_14_days
+                name: Last 14 Days
+                icon: mdi:calendar-range
+              - type: tile
+                entity: sensor.jacuzzi_j_375_estimated_energy_this_month
+                name: This Month
+                icon: mdi:calendar-month
+              - type: tile
+                entity: sensor.jacuzzi_j_375_estimated_energy_last_month
+                name: Last Month
+                icon: mdi:calendar-arrow-left
+              - type: tile
+                entity: sensor.jacuzzi_j_375_estimated_energy_this_year
+                name: This Year
+                icon: mdi:calendar
+              - type: tile
+                entity: sensor.jacuzzi_j_375_energy_last_updated
+                name: Energy Last Updated
+                icon: mdi:update
+      - type: custom:stack-in-card
+        mode: vertical
+        grid_options:
+          columns: full
+        cards:
+          - type: custom:button-card
+            color_type: label-card
+            name: Jacuzzi Status & Maintenance
+            color: rgb(24, 4, 44)
+            tap_action:
+              action: none
+            styles:
+              name:
+                - color: white
+          - type: grid
+            columns: 2
+            square: false
+            cards:
+              - type: tile
+                entity: sensor.jacuzzi_j_375_state
+                name: Spa Status
+                icon: mdi:hot-tub
+              - type: tile
+                entity: binary_sensor.jacuzzi_j_375_error
+                name: Fault Status
+              - type: tile
+                entity: binary_sensor.jacuzzi_j_375_circulation_pump
+                name: Circulation
+                icon: mdi:pump
+              - type: tile
+                entity: sensor.jacuzzi_j_375_flow_switch
+                name: Flow Switch
+                icon: mdi:waves-arrow-right
+          - type: entities
+            show_header_toggle: false
+            entities:
+              - entity: button.jacuzzi_j_375_refresh_spa_status
+                name: Refresh Spa Status
+                icon: mdi:refresh
+              - type: section
+                label: Filtration Settings
+              - entity: select.jacuzzi_j_375_primary_filtration_start
+                name: Primary Start Time
+                icon: mdi:clock-start
+              - entity: select.jacuzzi_j_375_primary_filtration_duration
+                name: Primary Duration
+                icon: mdi:timer-outline
+              - entity: select.jacuzzi_j_375_supplemental_filtration
+                name: Supplemental Mode
+                icon: mdi:filter-cog-outline
+              - type: section
+                label: Filtration & Treatment
+              - entity: sensor.jacuzzi_j_375_primary_filtration_cycle
+                name: Primary Filtration
+                icon: mdi:filter-outline
+              - entity: sensor.jacuzzi_j_375_secondary_filtration_cycle
+                name: Supplemental Filtration
+                icon: mdi:filter-outline
+              - entity: sensor.jacuzzi_j_375_blowout_cycle
+                name: Blowout Cycle
+                icon: mdi:air-filter
+              - entity: sensor.jacuzzi_j_375_cleanup_cycle
+                name: Cleanup Cycle
+                icon: mdi:water-sync
+              - entity: sensor.jacuzzi_j_375_ozone
+                name: Ozone
+                icon: mdi:molecule
+              - entity: sensor.jacuzzi_j_375_uv
+                name: UV Treatment
+                icon: mdi:sun-wireless-outline
+              - type: section
+                label: Maintenance Reminders (days remaining)
+          - type: grid
+            columns: 2
+            square: false
+            cards:
+              - type: tile
+                entity: binary_sensor.jacuzzi_j_375_filter_clean_reminder
+                name: Clean Filter
+                icon: mdi:filter-outline
+                state_content:
+                  - state
+                  - days
+              - type: tile
+                entity: binary_sensor.jacuzzi_j_375_proclear_reminder
+                name: ProClear
+                icon: mdi:filter
+                state_content:
+                  - state
+                  - days
+              - type: tile
+                entity: binary_sensor.jacuzzi_j_375_refresh_water_reminder
+                name: Refresh Water
+                icon: mdi:water-sync
+                state_content:
+                  - state
+                  - days
+              - type: tile
+                entity: binary_sensor.jacuzzi_j_375_clearray_reminder
+                name: ClearRay
+                icon: mdi:sun-wireless-outline
+                state_content:
+                  - state
+                  - days
+          - type: entities
+            show_header_toggle: false
+            entities:
+              - entity: button.jacuzzi_j_375_refresh_maintenance_reminders
+                name: Refresh Maintenance Reminders
+                icon: mdi:calendar-refresh
+              - type: section
+                label: Maintenance Reset
+          - type: grid
+            columns: 2
+            square: false
+            cards:
+              - type: button
+                entity: button.jacuzzi_j_375_reset_filter_clean_30_days
+                name: Clean Filter (30 days)
+                icon: mdi:filter-check-outline
+                icon_height: 32px
+                show_state: false
+                tap_action:
+                  action: perform-action
+                  perform_action: button.press
+                  target:
+                    entity_id: button.jacuzzi_j_375_reset_filter_clean_30_days
+                  confirmation:
+                    text: >-
+                      Have you cleaned the filter? Reset the reminder to 30
+                      days?
+                hold_action:
+                  action: none
+              - type: button
+                entity: button.jacuzzi_j_375_reset_proclear_180_days
+                name: ProClear (180 days)
+                icon: mdi:filter-check
+                icon_height: 32px
+                show_state: false
+                tap_action:
+                  action: perform-action
+                  perform_action: button.press
+                  target:
+                    entity_id: button.jacuzzi_j_375_reset_proclear_180_days
+                  confirmation:
+                    text: >-
+                      Have you replaced the ProClear filter? Reset the reminder
+                      to 180 days?
+                hold_action:
+                  action: none
+              - type: button
+                entity: button.jacuzzi_j_375_reset_refresh_water_180_days
+                name: Refresh Water (180 days)
+                icon: mdi:water-check-outline
+                icon_height: 32px
+                show_state: false
+                tap_action:
+                  action: perform-action
+                  perform_action: button.press
+                  target:
+                    entity_id: button.jacuzzi_j_375_reset_refresh_water_180_days
+                  confirmation:
+                    text: >-
+                      Have you changed the spa water? Reset the reminder to 180
+                      days?
+                hold_action:
+                  action: none
+              - type: button
+                entity: button.jacuzzi_j_375_reset_clearray_365_days
+                name: ClearRay (365 days)
+                icon: mdi:lightbulb-cfl
+                icon_height: 32px
+                show_state: false
+                tap_action:
+                  action: perform-action
+                  perform_action: button.press
+                  target:
+                    entity_id: button.jacuzzi_j_375_reset_clearray_365_days
+                  confirmation:
+                    text: >-
+                      Have you replaced the ClearRay UV bulb? Reset the reminder
+                      to 365 days?
+                hold_action:
+                  action: none
+      - type: custom:stack-in-card
+        mode: vertical
+        grid_options:
+          columns: full
+        cards:
+          - type: custom:button-card
+            color_type: label-card
+            name: Jacuzzi Diagnostics
+            color: rgb(24, 4, 44)
+            tap_action:
+              action: none
+            styles:
+              name:
+                - color: white
+          - type: grid
+            columns: 2
+            square: false
+            cards:
+              - type: tile
+                entity: binary_sensor.jacuzzi_j_375_api_connectivity
+                name: API Connection
+              - type: tile
+                entity: sensor.jacuzzi_j_375_api_response_time
+                name: API Latency
+                icon: mdi:timer-outline
+              - type: tile
+                entity: sensor.jacuzzi_j_375_last_successful_communication
+                name: Last Comms
+                icon: mdi:cloud-sync-outline
+              - type: tile
+                entity: binary_sensor.jacuzzi_j_375_stale_response
+                name: Stale Response
+                icon: mdi:cloud-alert-outline
+                color: red
+              - type: tile
+                entity: sensor.jacuzzi_j_375_last_spa_status_update
+                name: Last Spa Update
+                icon: mdi:clock-check-outline
+              - type: tile
+                entity: sensor.jacuzzi_j_375_spa_status_age
+                name: Spa Status Age
+                icon: mdi:clock-alert-outline
+          - type: entities
+            show_header_toggle: false
+            entities:
+              - type: section
+                label: Cellular Network
+              - entity: sensor.jacuzzi_j_375_network_operator
+                name: Network Operator
+                icon: mdi:antenna
+              - entity: sensor.jacuzzi_j_375_network_country
+                name: Network Country
+                icon: mdi:earth
+              - entity: sensor.jacuzzi_j_375_cellular_signal_strength
+                name: Signal Strength
+                icon: mdi:signal-cellular-2
+              - entity: sensor.jacuzzi_j_375_cellular_signal_quality
+                name: Signal Quality
+                icon: mdi:signal
+              - entity: sensor.jacuzzi_j_375_signal_last_updated
+                name: Signal Updated
+                icon: mdi:update
+              - type: section
+                label: Wi-Fi Network
+              - entity: sensor.jacuzzi_j_375_wi_fi_network_name
+                name: Network Name
+                icon: mdi:wifi
+              - entity: sensor.jacuzzi_j_375_wi_fi_signal_strength
+                name: Signal Strength
+                icon: mdi:wifi-strength-2
+              - type: section
+                label: Hardware Uptime
+              - entity: sensor.jacuzzi_j_375_network_uptime
+                name: Network Uptime
+                icon: mdi:clock-outline
+              - entity: sensor.jacuzzi_j_375_smarttub_module_uptime
+                name: Module Uptime
+                icon: mdi:chip
+              - entity: sensor.jacuzzi_j_375_tub_controller_uptime
+                name: Controller Uptime
+                icon: mdi:memory
+              - entity: button.jacuzzi_j_375_refresh_advanced_diagnostics
+                name: Refresh Diagnostics
+                icon: mdi:refresh

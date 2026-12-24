@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.2.5 — Maintenance, filtration and heating
+
+- Set primary filtration start and duration and choose Away, Frequent or Infrequent for supplemental filtration. Check the reported settings before repeating an unconfirmed change.
+- Reset individual maintenance reminders after servicing. Filter Clean can calculate remaining days locally from a reported start date and interval when the cloud reports zero.
+- Select Auto, Night or Day on the thermostat. Update existing preset calls and conditions from `none` to `auto` and `eco` to `night`. Review `ready` individually as there is no direct equivalent. Smart schedules remain in the SmartTub app.
+- Add an optional [Jacuzzi dashboard, schedule helpers and heater automation](https://github.com/vantech14/smarttub-enhanced/tree/v1.2.5/examples/jacuzzi). The view requires Stack In Card and Button Card. Existing dashboards and automations are left in place.
+
 ## 1.2.4 — Marketplace badges
 
 - Show the latest GitHub release, latest and total ZIP downloads, HACS and Hassfest validation, and command and thermal regression results on the Marketplace page.

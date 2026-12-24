@@ -1,0 +1,45 @@
+alias: Jacuzzi Heater
+description: Set scheduled Jacuzzi temperatures when the respective timer is enabled.
+triggers:
+  - trigger: time
+    at: input_datetime.hc_jacuzzi_on
+    id: timer_on
+  - trigger: time
+    at: input_datetime.hc_jacuzzi_off
+    id: timer_off
+conditions: []
+actions:
+  - choose:
+      - conditions:
+          - condition: trigger
+            id: timer_on
+          - condition: state
+            entity_id: input_boolean.jacuzzi_auto_on
+            state: 'on'
+          - condition: template
+            value_template: |
+              {{ is_number(states('input_number.jacuzzi_on_temp')) }}
+        sequence:
+          - action: climate.set_temperature
+            target:
+              entity_id: climate.jacuzzi_j_375_thermostat
+            data:
+              temperature: |
+                {{ states('input_number.jacuzzi_on_temp') | float }}
+      - conditions:
+          - condition: trigger
+            id: timer_off
+          - condition: state
+            entity_id: input_boolean.jacuzzi_auto_off
+            state: 'on'
+          - condition: template
+            value_template: |
+              {{ is_number(states('input_number.jacuzzi_off_temp')) }}
+        sequence:
+          - action: climate.set_temperature
+            target:
+              entity_id: climate.jacuzzi_j_375_thermostat
+            data:
+              temperature: |
+                {{ states('input_number.jacuzzi_off_temp') | float }}
+mode: single

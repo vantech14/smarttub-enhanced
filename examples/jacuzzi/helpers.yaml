@@ -1,0 +1,34 @@
+# Optional Home Assistant package for one spa. See README.md before enabling.
+input_boolean:
+  jacuzzi_auto_on:
+    name: Jacuzzi auto on
+    icon: mdi:clock-start
+  jacuzzi_auto_off:
+    name: Jacuzzi auto off
+    icon: mdi:clock-end
+
+input_datetime:
+  hc_jacuzzi_on:
+    name: Jacuzzi on time
+    has_date: false
+    has_time: true
+  hc_jacuzzi_off:
+    name: Jacuzzi off time
+    has_date: false
+    has_time: true
+
+input_number:
+  jacuzzi_on_temp:
+    name: Jacuzzi on temperature
+    min: 18.5
+    max: 40
+    step: 0.5
+    mode: box
+    unit_of_measurement: "°C"
+  jacuzzi_off_temp:
+    name: Jacuzzi off temperature
+    min: 18.5
+    max: 40
+    step: 0.5
+    mode: box
+    unit_of_measurement: "°C"

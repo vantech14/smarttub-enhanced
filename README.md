@@ -1,7 +1,5 @@
 # SmartTub Enhanced
 
-> **Test build 1.2.5b1** — [Download this test branch](https://github.com/vantech14/smarttub-enhanced/archive/refs/heads/test/maintenance-heating-filtration.zip). Back up Home Assistant, replace the entire `custom_components/smarttub_enhanced` folder with the one from the archive and restart. The Marketplace and release buttons below install the stable build.
-
 <!-- ha-marketplace:exclude-start -->
 [![Open SmartTub Enhanced in Home Assistant Marketplace](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=vantech14&repository=smarttub-enhanced&category=integration)
 [![Download the latest SmartTub Enhanced ZIP](https://img.shields.io/badge/Download_latest_ZIP-087F5B?style=for-the-badge&logo=github&logoColor=white)](https://github.com/vantech14/smarttub-enhanced/releases/latest/download/smarttub_enhanced.zip)
@@ -36,6 +34,14 @@ Designed around the capabilities of your individual spa, the integration provide
 - An active SmartTub account with working cloud connectivity.
 
 [Installation, migration and upgrade instructions](docs/INSTALLATION.md)
+
+## Jacuzzi dashboard and heater schedule
+
+**[Dashboard setup and YAML downloads](https://github.com/vantech14/smarttub-enhanced/tree/main/examples/jacuzzi)** · [Dashboard view](examples/jacuzzi/view.yaml) · [Heater automation](examples/jacuzzi/heater.yaml) · [Schedule helpers](examples/jacuzzi/helpers.yaml)
+
+**Required for the example dashboard only** — Install both **Stack In Card** and **Button Card** through HACS or Marketplace before adding the view. SmartTub Enhanced itself and the heater automation work without either card.
+
+The J-375 example includes controls, scheduling, temperature trends, energy estimates, filtration, maintenance resets and diagnostics. Match the entity IDs to your spa before use.
 
 ## 💡 Advanced lighting control
 
