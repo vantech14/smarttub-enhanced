@@ -1,5 +1,6 @@
 """Platform for binary sensor integration."""
 
+from datetime import timedelta
 import logging
 from typing import Any, override
 
@@ -9,10 +10,12 @@ from homeassistant.components.binary_sensor import (
     BinarySensorDeviceClass,
     BinarySensorEntity,
 )
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.const import EntityCategory
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.event import async_track_point_in_utc_time
+from homeassistant.util import dt as dt_util
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 
@@ -218,6 +221,37 @@ class SmartTubReminder(SmartTubEntity, BinarySensorEntity):
         """Return the underlying SpaReminder object for this entity."""
         return (self.coordinator.data.get(ATTR_REMINDERS) or {}).get(self.reminder_id)
 
+    _cancel_tick = None
+
+    async def async_added_to_hass(self):
+        await super().async_added_to_hass()
+        self.async_on_remove(self._cancel_countdown)
+        self._schedule_countdown()
+
+    def _cancel_countdown(self):
+        if self._cancel_tick:
+            self._cancel_tick()
+            self._cancel_tick = None
+
+    def _schedule_countdown(self):
+        self._cancel_countdown()
+        now = dt_util.utcnow()
+        if not isinstance(item := self.reminder, SpaReminder):
+            return
+        deadline = item.deadline(now)
+        if deadline and deadline > now:
+            tick = deadline - timedelta(days=item.days_at(now) - 1)
+            self._cancel_tick = async_track_point_in_utc_time(self.hass, self._tick, tick)
+
+    async def _tick(self, now):
+        self._cancel_tick = None
+        self._handle_coordinator_update()
+
+    @callback
+    def _handle_coordinator_update(self):
+        self._schedule_countdown()
+        super()._handle_coordinator_update()
+
     def _require_reminder(self) -> SpaReminder:
         if (reminder := self.reminder) is None:
             raise ServiceValidationError(
@@ -229,7 +263,10 @@ class SmartTubReminder(SmartTubEntity, BinarySensorEntity):
     @override
     def is_on(self) -> bool | None:
         """Return whether the specified maintenance action needs to be taken."""
-        days = getattr(self.reminder, "remaining_days", None)
+        item = self.reminder
+        if isinstance(item, SpaReminder):
+            return item.state == "ACTIVE" or item.days_at(dt_util.utcnow()) == 0
+        days = getattr(item, "remaining_days", None)
         return days == 0 if type(days) is int else None
 
     @property
@@ -240,7 +277,10 @@ class SmartTubReminder(SmartTubEntity, BinarySensorEntity):
             return {}
         return {
             ATTR_REMINDER_SNOOZED: reminder.snoozed,
-            ATTR_REMINDER_DAYS: reminder.remaining_days,
+            ATTR_REMINDER_DAYS: (
+                reminder.days_at(dt_util.utcnow())
+                if isinstance(reminder, SpaReminder) else reminder.remaining_days
+            ),
         }
 
     async def async_snooze(self, days):

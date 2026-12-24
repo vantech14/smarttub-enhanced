@@ -228,6 +228,9 @@
       "refresh_spa_status": {
         "name": "Refresh spa status"
       },
+      "reset_maintenance": {
+        "name": "Reset {reminder_name} ({days} days)"
+      },
       "refresh_maintenance_reminders": {
         "name": "Refresh maintenance reminders"
       }
@@ -408,6 +411,12 @@
     },
     "incomplete_filtration": {
       "message": "The spa has not reported complete filtration settings. Refresh the spa status and try again."
+    },
+    "reset_unconfirmed": {
+      "message": "The reset could not be confirmed. Refresh maintenance reminders and check SmartTub before trying again."
+    },
+    "reset_recent": {
+      "message": "A reset was already requested for this reminder. Check the countdown before trying again."
     },
     "reminder_unavailable": {
       "message": "The selected reminder is no longer available. Refresh the maintenance reminders and try again."

@@ -111,7 +111,8 @@ Energy consumption is estimated from available SmartTub data and should not be c
 ## 🔧 Filtration and maintenance
 
 - Primary and secondary filtration settings.
-- Maintenance reminders.
+- Maintenance reminders retain their `days` and `snoozed` attributes. For an inactive, unsnoozed reminder reporting zero days with a valid start date and interval, Home Assistant estimates the remaining days locally. Active warnings take priority.
+- Individual reset buttons restart ProClear and Refresh Water at 180 days or Filter Clean at its reported interval. The 180-day presets are inferred from observed schedules. Use them only after maintenance and when those intervals suit your spa. ClearRay retains its existing reminder and actions. A button sends one reset, checks the cloud and blocks repeat presses for 60 seconds. If confirmation fails, refresh the reminders before trying again.
 - Heating presets.
 - Equipment fault monitoring.
 - Supported cover status monitoring.

@@ -33,6 +33,7 @@ from custom_components.smarttub_enhanced.api import (
     APIError,
     LoginFailed,
     Spa,
+    SpaReminder,
     SpaStateFull,
 )
 from custom_components.smarttub_enhanced.const import DOMAIN
@@ -570,6 +571,101 @@ class Coordinators(IsolatedAsyncioTestCase):
         await self.op.async_refresh()
         self.assertFalse(self.entity("Error").is_on)
         self.assertNotIn(self.a.id, self.controller._error_details)
+
+    async def test_date_based_reminder_countdown_and_reset(self):
+        start = datetime.now(UTC) - timedelta(days=31)
+        def rinse(date):
+            return SpaReminder(self.a, id="rinse", name="Filter Clean", state="INACTIVE",
+                               startDate=date.isoformat(), durationDays=30,
+                               snoozed=False, remainingDuration=0)
+
+        old = rinse(start)
+        self.a.get_reminders.return_value = [old]
+        await self.setup_spas()
+        sensor = self.entity("reminder-rinse")
+        self.assertTrue(sensor.is_on)
+        self.assertEqual(old.days_at(start + timedelta(days=29, hours=23)), 1)
+        self.assertEqual(old.days_at(start + timedelta(days=30)), 0)
+        new = rinse(datetime.now(UTC))
+        self.a.request = AsyncMock()
+        self.a.get_reminders.return_value = [new]
+        await self.entity("reset-reminder-rinse").async_press()
+        self.a.request.assert_awaited_once_with("PATCH", "reminders/rinse", {"remainingDuration": 30, "reset": True})
+        self.assertEqual(sensor.extra_state_attributes, {"days": 30, "snoozed": False})
+        self.assertFalse(sensor.is_on)
+        sensor.hass = self.hass
+        with patch.object(binary_sensor, "async_track_point_in_utc_time") as timer:
+            sensor._schedule_countdown()
+            tick = timer.call_args.args[2]
+            self.assertEqual(tick, new.start_date + timedelta(days=1))
+            with patch.object(binary_sensor.dt_util, "utcnow", return_value=tick), patch.object(
+                sensor, "async_write_ha_state"
+            ) as write:
+                await sensor._tick(tick)
+                write.assert_called_once()
+                self.assertEqual(sensor.extra_state_attributes["days"], 29)
+                self.assertEqual(timer.call_args.args[2], tick + timedelta(days=1))
+                self.assertEqual(self.a.get_reminders.await_count, 2)
+            sensor._cancel_countdown()
+        new.state = "ACTIVE"
+        self.assertTrue(sensor.is_on)
+        new.state = "INACTIVE"
+        new.duration_days = True
+        self.assertTrue(sensor.is_on)
+        self.assertFalse(self.entity("reset-reminder-rinse").available)
+
+    async def test_reset_buttons_and_unconfirmed_guard(self):
+        def reminder(name, days):
+            return SpaReminder(self.a, id=name.lower().replace(" ", ""), name=name,
+                               state="INACTIVE", remainingDuration=days, snoozed=False)
+        items = [reminder("ProClear", 174), reminder("Refresh Water", 179),
+                 reminder("ClearRay", 165), reminder("Other", 0)]
+        self.a.get_reminders.return_value = items
+        self.a.request = AsyncMock()
+        await self.setup_spas()
+        self.assertEqual(len([k for k in self.entities if "-reset-reminder-" in k]), 2)
+        pro = self.entity("reset-reminder-proclear")
+        self.a.get_reminders.return_value = [reminder("ProClear", 180), *items[1:]]
+        await pro.async_press()
+        self.assertEqual(self.entity("reminder-proclear").extra_state_attributes["days"], 180)
+        with self.assertRaises(HomeAssistantError):
+            await pro.async_press()
+        water = self.entity("reset-reminder-refreshwater")
+        with self.assertRaises(HomeAssistantError):
+            await water.async_press()
+        self.assertEqual(self.a.request.await_count, 2)
+        self.a.request.assert_awaited_with("PATCH", "reminders/refreshwater", {"remainingDuration": 180, "reset": True})
+        self.a.get_reminders.return_value = []
+        await self.reminders.async_refresh()
+        self.assertFalse(water.available)
+        with self.assertRaises(HomeAssistantError):
+            await water.async_press()
+        self.assertEqual(self.a.request.await_count, 2)
+
+    async def test_concurrent_reset_button_only_writes_once(self):
+        item = SpaReminder(self.a, id="pro", name="ProClear", remainingDuration=174,
+                           state="INACTIVE", snoozed=False)
+        self.a.get_reminders.return_value = [item]
+        await self.setup_spas()
+        reset = self.entity("reset-reminder-pro")
+        started, release = asyncio.Event(), asyncio.Event()
+
+        async def hold(*args):
+            started.set()
+            await release.wait()
+            raise TimeoutError
+
+        self.a.request = AsyncMock(side_effect=hold)
+        first = asyncio.create_task(reset.async_press())
+        await asyncio.wait_for(started.wait(), 2)
+        try:
+            with self.assertRaises(HomeAssistantError):
+                await reset.async_press()
+        finally:
+            release.set()
+        with self.assertRaises(HomeAssistantError):
+            await first
+        self.a.request.assert_awaited_once()
 
     async def test_reminder_actions(self):
         await self.setup_spas()

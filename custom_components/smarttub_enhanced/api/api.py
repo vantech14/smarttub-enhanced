@@ -757,6 +757,29 @@ class SpaReminder:
         self.state = properties.get("state")
         self.last_updated = stamp(properties.get("lastUpdated"))
 
+        self.start_date = stamp(properties.get("startDate"))
+        self.duration_days = properties.get("durationDays")
+        self.has_schedule = any(properties.get(k) is not None for k in ("startDate", "durationDays"))
+
+    def deadline(self, now):
+        """Use only a complete, already started schedule with a zero cloud count."""
+        if (
+            self.remaining_days != 0 or self.state != "INACTIVE"
+            or self.snoozed is not False or self.start_date is None
+            or self.start_date > now or type(self.duration_days) is not int
+            or not 1 <= self.duration_days <= 365
+        ):
+            return None
+        try:
+            return self.start_date + datetime.timedelta(days=self.duration_days)
+        except OverflowError:
+            return None
+
+    def days_at(self, now):
+        if (deadline := self.deadline(now)) is not None:
+            return max(0, ceil((deadline - now).total_seconds() / 86400))
+        return self.remaining_days
+
     async def snooze(self, days: int):
         body = {"remainingDuration": days}
         await self.spa.request("PATCH", f"reminders/{self.id}", body)
