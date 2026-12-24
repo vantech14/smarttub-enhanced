@@ -65,8 +65,8 @@ def reset_days(item):
     """Offer one-touch resets only for known reminder types."""
     if not isinstance(item, SpaReminder):
         return None
-    if item.name in ("ProClear", "Refresh Water") and not item.has_schedule:
-        return 180
+    if not item.has_schedule:
+        return {"ProClear": 180, "Refresh Water": 180, "ClearRay": 365}.get(item.name)
     if (
         item.name == "Filter Clean" and item.start_date is not None
         and item.start_date <= dt_util.utcnow() and type(item.duration_days) is int

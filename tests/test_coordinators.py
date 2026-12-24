@@ -623,7 +623,7 @@ class Coordinators(IsolatedAsyncioTestCase):
         self.a.get_reminders.return_value = items
         self.a.request = AsyncMock()
         await self.setup_spas()
-        self.assertEqual(len([k for k in self.entities if "-reset-reminder-" in k]), 2)
+        self.assertEqual(len([k for k in self.entities if "-reset-reminder-" in k]), 3)
         pro = self.entity("reset-reminder-proclear")
         self.a.get_reminders.return_value = [reminder("ProClear", 180), *items[1:]]
         await pro.async_press()
@@ -641,6 +641,22 @@ class Coordinators(IsolatedAsyncioTestCase):
         with self.assertRaises(HomeAssistantError):
             await water.async_press()
         self.assertEqual(self.a.request.await_count, 2)
+
+    async def test_clearray_reset_confirms_days_with_unchanged_active_timestamp(self):
+        def bulb(days):
+            return SpaReminder(self.a, id="uv", name="ClearRay", state="INACTIVE",
+                               remainingDuration=days, snoozed=False,
+                               activeTimestamp="2026-06-06T14:00:58Z")
+
+        self.a.get_reminders.return_value = [bulb(165)]
+        self.a.request = AsyncMock()
+        await self.setup_spas()
+        self.a.get_reminders.return_value = [bulb(365)]
+        await self.entity("reset-reminder-uv").async_press()
+        self.a.request.assert_awaited_once_with(
+            "PATCH", "reminders/uv", {"remainingDuration": 365, "reset": True}
+        )
+        self.assertEqual(self.entity("reminder-uv").extra_state_attributes["days"], 365)
 
     async def test_concurrent_reset_button_only_writes_once(self):
         item = SpaReminder(self.a, id="pro", name="ProClear", remainingDuration=174,
