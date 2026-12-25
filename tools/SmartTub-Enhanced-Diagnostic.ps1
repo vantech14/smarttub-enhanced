@@ -266,12 +266,22 @@ Write-Host 'Read-only. This checks your linked spas and creates a shareable diag
 Write-Host 'Your SmartTub login is sent only to api.smarttub.io. No settings are changed.'
 Write-Host 'Review the report before sharing. It is not uploaded automatically.'
 Write-Host ''
-$credential = Get-Credential -Message 'Sign in with your SmartTub account email and password'
-if ($null -eq $credential) { Write-Host 'Cancelled.'; return }
+# Get-Credential can open a hidden Windows credential dialog in Windows Terminal.
+# Read-Host keeps both prompts in the same terminal on PowerShell 5.1 and 7.
+$email = (Read-Host 'SmartTub account email').Trim()
+if ([string]::IsNullOrWhiteSpace($email)) { Write-Host 'Cancelled: no email entered.'; return }
+$password = Read-Host 'SmartTub account password (hidden)' -AsSecureString
+if ($null -eq $password -or $password.Length -eq 0) {
+    if ($null -ne $password) { $password.Dispose() }
+    Write-Host 'Cancelled: no password entered.'
+    return
+}
+$credential = [System.Management.Automation.PSCredential]::new($email, $password)
+Remove-Variable -Name email -ErrorAction SilentlyContinue
 
 $report = [ordered]@{
     tool = 'SmartTub Enhanced capability diagnostic'
-    reportVersion = 1
+    reportVersion = 2
     integrationComparison = 'SmartTub Enhanced 1.2.5'
     notes = @(
         'One-time read of known API endpoints; not an enumeration of undocumented endpoints.'
@@ -299,7 +309,8 @@ try {
         Write-Host 'Sign-in failed. Check your SmartTub account, password and internet connection.' -ForegroundColor Red
         return
     } finally {
-        Remove-Variable -Name body,login,credential -ErrorAction SilentlyContinue
+        if ($null -ne $password) { $password.Dispose() }
+        Remove-Variable -Name body,login,credential,password -ErrorAction SilentlyContinue
     }
     Write-Host 'Signed in successfully.' -ForegroundColor Green
 
@@ -361,7 +372,8 @@ try {
     Write-Host 'Collection stopped unexpectedly. Saving the available report.' -ForegroundColor Yellow
 } finally {
     $script:accessToken = $null
-    Remove-Variable -Name accountId,owner,credential,body,login,ids,id,spaPath,r,p,read,item -ErrorAction SilentlyContinue
+    if ($null -ne $password) { $password.Dispose() }
+    Remove-Variable -Name accountId,owner,credential,password,email,body,login,ids,id,spaPath,r,p,read,item -ErrorAction SilentlyContinue
     [Net.ServicePointManager]::SecurityProtocol = $oldTls
 }
 
